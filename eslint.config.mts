@@ -23,6 +23,21 @@ export default ts.config(
     rules: { "no-undef": "off" },
   },
   {
+    files: ["appsScript/**/*.js"],
+    languageOptions: {
+      // Apps Script V8 files share a global script scope rather than ES modules.
+      sourceType: "script",
+    },
+    rules: {
+      // `eslint-plugin-svelte`'s wrapper crashes on `sourceType: "script"`
+      // files.
+      "svelte/no-inner-declarations": "off",
+      // Top-level declarations are exposed globally to Apps Script triggers and
+      // `google.script.run`, so only check unused local bindings.
+      "@typescript-eslint/no-unused-vars": ["error", { vars: "local" }],
+    },
+  },
+  {
     files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"],
     languageOptions: {
       parserOptions: {

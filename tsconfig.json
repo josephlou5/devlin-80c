@@ -8,7 +8,8 @@
     "noEmit": true,
     "esModuleInterop": true,
     "moduleResolution": "bundler",
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "types": ["google.script.client-side", "node"]
   },
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "appsScript"]
 }

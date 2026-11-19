@@ -1,5 +1,37 @@
 # Devlin Lab -80ºC Freezer
 
-This is a static web UI + Google Apps Script project that allows the Devlin Lab
+This is a Svelte web UI + Google Apps Script project that allows the Devlin Lab
 to manage their -80ºC freezer(s) through a shared web interface backed by a
 Google Spreadsheet.
+
+## Development
+
+- `pnpm dev`: start the local Vite dev server.
+- `pnpm check`: type-check both the Svelte frontend and `appsScript/`.
+- `pnpm lint`: check Prettier formatting and ESLint rules.
+- `pnpm build`: build a single self-contained `build/index.html` (all JS, CSS,
+  and imported assets are inlined).
+
+## Deployment (Google Apps Script `HtmlService`)
+
+This app is served via Google Apps Script's `HtmlService` rather than a static
+host so users keep their own Google Sheets permissions when reading and editing
+a spreadsheet. Deployment is currently done manually by copying files into the
+Apps Script editor (instead of using `clasp`):
+
+1. Run `pnpm build`. This generates a self-contained `build/index.html` (the
+   extra files SvelteKit writes under `build/_app/` are unused and do not need
+   to be copied).
+2. Open the project in the Google Apps Script editor:
+   - Copy `appsScript/Main.js` into `Main.gs` (or `Code.gs`).
+   - Copy `appsScript/appsscript.json` into `appsscript.json` (enable **Project
+     Settings -> Show "appsscript.json" manifest file in editor** if it is
+     hidden).
+   - Create or update `index.html` and paste in the contents of
+     `build/index.html`.
+3. Create or update a **Web app** deployment (**Deploy -> New deployment** or
+   **Manage deployments**):
+   - Set **Execute as** to **User accessing the web app** (`USER_ACCESSING`) so
+     every user accesses spreadsheets with their own Google Sheets permissions.
+   - Set **Who has access** to **Anyone with a Google account** (`ANYONE`), or
+     restrict it to your Google Workspace domain (`DOMAIN`).
