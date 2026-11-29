@@ -442,7 +442,7 @@
                   <th
                     scope="col"
                     class={[
-                      "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                      "rounded-t p-1.5 text-center font-mono text-xs font-semibold transition-colors",
                       hoveredCol === colIndex
                         ? "bg-accent text-accent-foreground"
                         : "text-muted-foreground",
@@ -463,7 +463,7 @@
                   <th
                     scope="row"
                     class={[
-                      "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                      "rounded-l p-1.5 text-center font-mono text-xs font-semibold transition-colors",
                       hoveredRow === rowIndex
                         ? "bg-accent text-accent-foreground"
                         : "text-muted-foreground",
@@ -680,7 +680,7 @@
                 <th
                   scope="col"
                   class={[
-                    "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                    "rounded-t p-1.5 text-center font-mono text-xs font-semibold transition-colors",
                     hoveredCol === colIndex
                       ? "bg-accent text-accent-foreground"
                       : "text-muted-foreground",
@@ -701,7 +701,7 @@
                 <th
                   scope="row"
                   class={[
-                    "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                    "rounded-l p-1.5 text-center font-mono text-xs font-semibold transition-colors",
                     hoveredRow === rowIndex
                       ? "bg-accent text-accent-foreground"
                       : "text-muted-foreground",
