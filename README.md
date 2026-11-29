@@ -9,8 +9,9 @@ Google Spreadsheet.
 - `pnpm dev`: start the local Vite dev server.
 - `pnpm check`: type-check both the Svelte frontend and `appsScript/`.
 - `pnpm lint`: check Prettier formatting and ESLint rules.
-- `pnpm build`: build a single self-contained `build/index.html` (all JS, CSS,
-  and imported assets are inlined).
+- `pnpm build`: build both the self-contained `build/index.html` (all JS, CSS,
+  and imported assets inlined) and the compiled Apps Script file `build/Main.gs`
+  (bundled from `appsScript/Main.ts`).
 
 ## Deployment (Google Apps Script `HtmlService`)
 
@@ -19,11 +20,14 @@ host so users keep their own Google Sheets permissions when reading and editing
 a spreadsheet. Deployment is currently done manually by copying files into the
 Apps Script editor (instead of using `clasp`):
 
-1. Run `pnpm build`. This generates a self-contained `build/index.html` (the
-   extra files SvelteKit writes under `build/_app/` are unused and do not need
-   to be copied).
+1. Run `pnpm build`. This generates two files to copy into Apps Script:
+   - `build/index.html`: the self-contained Svelte frontend (the extra files
+     SvelteKit writes under `build/_app/` are unused and do not need to be
+     copied).
+   - `build/Main.gs`: the compiled Apps Script backend bundled from
+     `appsScript/Main.ts` and its shared TypeScript parser.
 2. Open the project in the Google Apps Script editor:
-   - Copy `appsScript/Main.js` into `Main.gs` (or `Code.gs`).
+   - Copy `build/Main.gs` into `Main.gs`.
    - Copy `appsScript/appsscript.json` into `appsscript.json` (enable **Project
      Settings -> Show "appsscript.json" manifest file in editor** if it is
      hidden).
