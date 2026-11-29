@@ -18,7 +18,6 @@ import {
   type Freezer,
   type FreezerDatabase,
   getEntityDeletionPlan,
-  getNextEntityNumber,
   GRID_COLS,
   GRID_ROWS,
   type Rack,
@@ -166,15 +165,24 @@ export function devSheetsPlugin(): Plugin {
           const current = await loadMergedDatabase();
           if (req.method === "POST") {
             const request = (await readJsonBody(req)) as CreateEntityRequest;
-            const { createdId, createdNumber } = applyDevCreateEntity(
-              current,
-              devOverlay,
-              request
-            );
+            const result = applyDevCreateEntity(current, devOverlay, request);
             const database = mergeDevOverlay(current, devOverlay);
+            if (!result.ok) {
+              const payload: CreateEntityResponse = {
+                ok: false,
+                reason: "duplicate_number",
+                error: result.error,
+                database,
+              };
+              res.statusCode = 409;
+              res.setHeader("Content-Type", "application/json; charset=utf-8");
+              res.end(JSON.stringify(payload));
+              return;
+            }
             const payload: CreateEntityResponse = {
-              createdId,
-              createdNumber,
+              ok: true,
+              createdId: result.createdId,
+              createdNumber: result.createdNumber,
               database,
             };
             res.statusCode = 200;
@@ -256,25 +264,52 @@ function mergeDevOverlay(
   };
 }
 
+type DevCreateResult =
+  | { ok: true; createdId: string; createdNumber: number }
+  | { ok: false; error: string };
+
+function validateDevRequestedNumber(
+  rawNumber: unknown,
+  entityLabel: string
+): number {
+  if (
+    typeof rawNumber !== "number" ||
+    !Number.isInteger(rawNumber) ||
+    rawNumber < 1
+  ) {
+    throw new Error(`${entityLabel} number must be a positive integer.`);
+  }
+  return rawNumber;
+}
+
 function applyDevCreateEntity(
   current: FreezerDatabase,
   created: DevOverlay,
   request: CreateEntityRequest
-): { createdId: string; createdNumber: number } {
+): DevCreateResult {
   switch (request.kind) {
     case "freezer": {
-      const nextNumber = getNextEntityNumber(
-        current.freezers.map((f) => f.number)
+      const requestedNumber = validateDevRequestedNumber(
+        request.number,
+        "Freezer"
       );
-      const createdId = `F${nextNumber}`;
+      if (current.freezers.some((f) => f.number === requestedNumber)) {
+        return {
+          ok: false,
+          error:
+            `Freezer ${requestedNumber} already exists. ` +
+            "Choose a different number.",
+        };
+      }
+      const createdId = `F${requestedNumber}`;
       created.deletedFreezers.delete(createdId);
       created.updatedFreezers.delete(createdId);
       created.freezers.push({
         id: createdId,
         name: (request.name ?? "").trim(),
-        number: nextNumber,
+        number: requestedNumber,
       });
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "shelf": {
@@ -282,15 +317,30 @@ function applyDevCreateEntity(
       if (!current.freezers.some((f) => f.id === freezerId)) {
         throw new Error(`Freezer "${freezerId}" was not found.`);
       }
-      const nextNumber = getNextEntityNumber(
-        current.shelves
-          .filter((s) => s.freezerId === freezerId)
-          .map((s) => s.number)
+      const requestedNumber = validateDevRequestedNumber(
+        request.number,
+        "Shelf"
       );
-      const createdId = `${freezerId}-S${nextNumber}`;
+      if (
+        current.shelves.some(
+          (s) => s.freezerId === freezerId && s.number === requestedNumber
+        )
+      ) {
+        return {
+          ok: false,
+          error:
+            `Shelf ${requestedNumber} already exists in this freezer. ` +
+            "Choose a different number.",
+        };
+      }
+      const createdId = `${freezerId}-S${requestedNumber}`;
       created.deletedShelves.delete(createdId);
-      created.shelves.push({ id: createdId, freezerId, number: nextNumber });
-      return { createdId, createdNumber: nextNumber };
+      created.shelves.push({
+        id: createdId,
+        freezerId,
+        number: requestedNumber,
+      });
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "rack": {
@@ -298,13 +348,26 @@ function applyDevCreateEntity(
       if (!current.shelves.some((s) => s.id === shelfId)) {
         throw new Error(`Shelf "${shelfId}" was not found.`);
       }
-      const nextNumber = getNextEntityNumber(
-        current.racks.filter((r) => r.shelfId === shelfId).map((r) => r.number)
+      const requestedNumber = validateDevRequestedNumber(
+        request.number,
+        "Rack"
       );
-      const createdId = `${shelfId}-R${nextNumber}`;
+      if (
+        current.racks.some(
+          (r) => r.shelfId === shelfId && r.number === requestedNumber
+        )
+      ) {
+        return {
+          ok: false,
+          error:
+            `Rack ${requestedNumber} already exists on this shelf. ` +
+            "Choose a different number.",
+        };
+      }
+      const createdId = `${shelfId}-R${requestedNumber}`;
       created.deletedRacks.delete(createdId);
-      created.racks.push({ id: createdId, shelfId, number: nextNumber });
-      return { createdId, createdNumber: nextNumber };
+      created.racks.push({ id: createdId, shelfId, number: requestedNumber });
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "drawer": {
@@ -312,13 +375,26 @@ function applyDevCreateEntity(
       if (!current.racks.some((r) => r.id === rackId)) {
         throw new Error(`Rack "${rackId}" was not found.`);
       }
-      const nextNumber = getNextEntityNumber(
-        current.drawers.filter((d) => d.rackId === rackId).map((d) => d.number)
+      const requestedNumber = validateDevRequestedNumber(
+        request.number,
+        "Drawer"
       );
-      const createdId = `${rackId}-D${nextNumber}`;
+      if (
+        current.drawers.some(
+          (d) => d.rackId === rackId && d.number === requestedNumber
+        )
+      ) {
+        return {
+          ok: false,
+          error:
+            `Drawer ${requestedNumber} already exists in this rack. ` +
+            "Choose a different number.",
+        };
+      }
+      const createdId = `${rackId}-D${requestedNumber}`;
       created.deletedDrawers.delete(createdId);
-      created.drawers.push({ id: createdId, rackId, number: nextNumber });
-      return { createdId, createdNumber: nextNumber };
+      created.drawers.push({ id: createdId, rackId, number: requestedNumber });
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "box": {
@@ -326,16 +402,24 @@ function applyDevCreateEntity(
       if (!current.drawers.some((d) => d.id === drawerId)) {
         throw new Error(`Drawer "${drawerId}" was not found.`);
       }
+      const requestedNumber = validateDevRequestedNumber(request.number, "Box");
       const owner = (request.owner ?? "").trim();
       if (!owner) {
         throw new Error("Owner is required when creating a box.");
       }
-      const nextNumber = getNextEntityNumber(
-        current.boxes
-          .filter((b) => b.drawerId === drawerId)
-          .map((b) => b.number)
-      );
-      const createdId = `${drawerId}-B${nextNumber}`;
+      if (
+        current.boxes.some(
+          (b) => b.drawerId === drawerId && b.number === requestedNumber
+        )
+      ) {
+        return {
+          ok: false,
+          error:
+            `Box ${requestedNumber} already exists in this drawer. ` +
+            "Choose a different number.",
+        };
+      }
+      const createdId = `${drawerId}-B${requestedNumber}`;
       const categories = Array.from(
         new Set(
           (request.categories ?? [])
@@ -348,7 +432,7 @@ function applyDevCreateEntity(
       created.boxes.push({
         id: createdId,
         drawerId,
-        number: nextNumber,
+        number: requestedNumber,
         name: (request.name ?? "").trim(),
         owner,
         categories,
@@ -356,7 +440,7 @@ function applyDevCreateEntity(
         override: (request.override ?? "").trim(),
         grid: GRID_ROWS.map(() => GRID_COLS.map(() => "")),
       });
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     default: {

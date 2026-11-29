@@ -53,23 +53,28 @@ export type EntityKind = "freezer" | "shelf" | "rack" | "drawer" | "box";
 export type CreateEntityRequest =
   | {
       kind: "freezer";
+      number: number;
       name?: string;
     }
   | {
       kind: "shelf";
       freezerId: string;
+      number: number;
     }
   | {
       kind: "rack";
       shelfId: string;
+      number: number;
     }
   | {
       kind: "drawer";
       rackId: string;
+      number: number;
     }
   | {
       kind: "box";
       drawerId: string;
+      number: number;
       name?: string;
       owner: string;
       categories?: string[];
@@ -77,11 +82,19 @@ export type CreateEntityRequest =
       override?: string;
     };
 
-export interface CreateEntityResponse {
-  createdId: string;
-  createdNumber: number;
-  database: FreezerDatabase;
-}
+export type CreateEntityResponse =
+  | {
+      ok: true;
+      createdId: string;
+      createdNumber: number;
+      database: FreezerDatabase;
+    }
+  | {
+      ok: false;
+      reason: "duplicate_number";
+      error: string;
+      database: FreezerDatabase;
+    };
 
 export type UpdateEntityRequest =
   | {
@@ -187,15 +200,20 @@ export function getEntityDeletionPlan(
 }
 
 /**
- * Computes the next sequential positive integer number (`max + 1`, or `1` when
- * empty) for a new entity within its parent.
+ * Computes the smallest unused positive integer (`1`, `2`, ...) for a new
+ * entity within its parent. Returns `max + 1` when existing numbers are
+ * contiguous from `1`, or fills the lowest gap freed by deletion.
  */
 export function getNextEntityNumber(numbers: readonly number[]): number {
-  let max = 0;
+  const used = new Set<number>();
   for (const num of numbers) {
-    if (Number.isFinite(num) && num > max) {
-      max = num;
+    if (Number.isInteger(num) && num >= 1) {
+      used.add(num);
     }
   }
-  return max + 1;
+  let candidate = 1;
+  while (used.has(candidate)) {
+    candidate += 1;
+  }
+  return candidate;
 }

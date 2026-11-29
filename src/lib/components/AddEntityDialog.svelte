@@ -6,6 +6,7 @@
     Plus,
     X,
   } from "@lucide/svelte";
+  import { untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { fade, scale, slide } from "svelte/transition";
 
@@ -20,6 +21,7 @@
     parentId?: string;
     parentPath: string[];
     nextNumber: number;
+    existingNumbers: number[];
     existingOwners?: string[];
     existingCategories?: string[];
     onClose: () => void;
@@ -42,12 +44,16 @@
     parentId,
     parentPath,
     nextNumber,
+    existingNumbers,
     existingOwners = [],
     existingCategories = [],
     onClose,
     onCreated,
   }: Props = $props();
 
+  const initialNumber = untrack(() => nextNumber);
+  let numberInput = $state(String(initialNumber));
+  let numberInputEl = $state<HTMLInputElement | null>(null);
   let name = $state("");
   let owner = $state("");
   let selectedCategories = $state<string[]>([]);
@@ -60,6 +66,27 @@
   let errorMessage = $state<string | null>(null);
 
   const label = $derived(ENTITY_LABELS[kind]);
+
+  const parsedNumber = $derived.by<number | null>(() => {
+    const trimmed = numberInput.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+  });
+
+  const numberError = $derived.by<string | null>(() => {
+    const trimmed = numberInput.trim();
+    if (!trimmed) {
+      return `${label.singular} number is required.`;
+    }
+    if (parsedNumber === null) {
+      return `${label.singular} number must be a positive integer.`;
+    }
+    if (existingNumbers.includes(parsedNumber)) {
+      return `${label.singular} ${parsedNumber} already exists.`;
+    }
+    return null;
+  });
 
   const availableCategories = $derived.by(() => {
     const combined: string[] = [];
@@ -96,18 +123,26 @@
   }
 
   function buildRequest(): CreateEntityRequest {
+    if (numberError || parsedNumber === null) {
+      throw new Error(numberError ?? "Invalid entity number.");
+    }
+
     switch (kind) {
       case "freezer":
-        return { kind: "freezer", name: name.trim() || undefined };
+        return {
+          kind: "freezer",
+          number: parsedNumber,
+          name: name.trim() || undefined,
+        };
       case "shelf":
         if (!parentId) throw new Error("Missing parent freezer ID.");
-        return { kind: "shelf", freezerId: parentId };
+        return { kind: "shelf", freezerId: parentId, number: parsedNumber };
       case "rack":
         if (!parentId) throw new Error("Missing parent shelf ID.");
-        return { kind: "rack", shelfId: parentId };
+        return { kind: "rack", shelfId: parentId, number: parsedNumber };
       case "drawer":
         if (!parentId) throw new Error("Missing parent rack ID.");
-        return { kind: "drawer", rackId: parentId };
+        return { kind: "drawer", rackId: parentId, number: parsedNumber };
       case "box": {
         if (!parentId) throw new Error("Missing parent drawer ID.");
         const trimmedOwner = owner.trim();
@@ -117,6 +152,7 @@
         return {
           kind: "box",
           drawerId: parentId,
+          number: parsedNumber,
           name: name.trim() || undefined,
           owner: trimmedOwner,
           categories: selectedCategories,
@@ -146,6 +182,12 @@
     isSubmitting = true;
     try {
       const response = await db.createEntity(request);
+      if (!response.ok) {
+        errorMessage = response.error;
+        numberInputEl?.focus();
+        numberInputEl?.select();
+        return;
+      }
       isSaved = true;
       onCreated(response.createdId);
     } catch (error) {
@@ -160,7 +202,8 @@
 
   const hasUnsavedChanges = $derived(
     !isSaved &&
-      (name.trim().length > 0 ||
+      (numberInput.trim() !== String(initialNumber) ||
+        name.trim().length > 0 ||
         owner.trim().length > 0 ||
         selectedCategories.length > 0 ||
         newCategoryInput.trim().length > 0 ||
@@ -267,21 +310,51 @@
           for="add-entity-number"
           class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
         >
-          {label.singular} Number
+          {label.singular} Number <span class="text-destructive">*</span>
         </label>
-        <input
-          id="add-entity-number"
-          type="text"
-          value={String(nextNumber)}
-          disabled
-          readonly
-          class="border-input bg-muted text-muted-foreground w-full cursor-not-allowed rounded-md border px-3 py-2 text-sm font-medium"
-        />
-        <p class="text-muted-foreground text-xs">
-          Auto-populated as {label.singular}
-          {nextNumber} based on existing
-          {label.plural}.
-        </p>
+        <div class="flex items-center gap-2">
+          <input
+            bind:this={numberInputEl}
+            id="add-entity-number"
+            type="number"
+            min="1"
+            step="1"
+            inputmode="numeric"
+            required
+            disabled={isSubmitting}
+            aria-invalid={Boolean(numberError)}
+            aria-describedby={numberError
+              ? "add-entity-number-error"
+              : undefined}
+            value={numberInput}
+            oninput={(event) => {
+              numberInput = event.currentTarget.value;
+              errorMessage = null;
+            }}
+            class={[
+              "bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-w-0 flex-1 rounded-md border px-3 py-2 text-sm font-medium focus:ring-2 focus:outline-none disabled:opacity-50",
+              numberError ? "border-destructive" : "border-input",
+            ]}
+          />
+          {#if numberError && !existingNumbers.includes(nextNumber)}
+            <button
+              type="button"
+              disabled={isSubmitting}
+              class="border-border bg-background text-foreground hover:bg-accent shrink-0 cursor-pointer rounded-md border px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              onclick={() => {
+                numberInput = String(nextNumber);
+                errorMessage = null;
+              }}
+            >
+              Use {nextNumber}
+            </button>
+          {/if}
+        </div>
+        {#if numberError}
+          <p id="add-entity-number-error" class="text-destructive text-xs">
+            {numberError}
+          </p>
+        {/if}
       </div>
 
       {#if kind === "freezer" || kind === "box"}
@@ -414,7 +487,7 @@
         </button>
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || !!numberError}
           class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
         >
           {#if isSubmitting}

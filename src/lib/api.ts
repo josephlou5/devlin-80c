@@ -47,6 +47,14 @@ export async function createEntity(
     });
     const payload = (await response.json()) as
       CreateEntityResponse | { error?: string };
+    if (
+      response.status === 409 &&
+      "ok" in payload &&
+      payload.ok === false &&
+      payload.reason === "duplicate_number"
+    ) {
+      return payload;
+    }
     if (!response.ok) {
       const errorMessage =
         "error" in payload && typeof payload.error === "string"

@@ -312,6 +312,7 @@
     kind: EntityKind;
     parentId?: string;
     parentPath: string[];
+    existingNumbers: number[];
     nextNumber: number;
     title: string;
     addLabel: string;
@@ -328,10 +329,12 @@
     if (!database || selectedBox || selection?.notFound) return null;
 
     if (!selectedFreezer) {
+      const existingNumbers = database.freezers.map((f) => f.number);
       return {
         kind: "freezer",
         parentPath: [],
-        nextNumber: getNextEntityNumber(database.freezers.map((f) => f.number)),
+        existingNumbers,
+        nextNumber: getNextEntityNumber(existingNumbers),
         title: "Freezers",
         addLabel: "Add Freezer",
         emptyMessage: "No freezers found in this spreadsheet.",
@@ -363,11 +366,13 @@
         selectedFreezer.id
       );
       const canDelete = plan.nonEmptyBoxIds.length === 0;
+      const existingNumbers = shelvesForFreezer.map((s) => s.number);
       return {
         kind: "shelf",
         parentId: selectedFreezer.id,
         parentPath: [freezerLabel],
-        nextNumber: getNextEntityNumber(shelvesForFreezer.map((s) => s.number)),
+        existingNumbers,
+        nextNumber: getNextEntityNumber(existingNumbers),
         title: "Shelves",
         addLabel: "Add Shelf",
         editLabel: "Edit Freezer",
@@ -406,11 +411,13 @@
     if (!selectedRack) {
       const plan = getEntityDeletionPlan(database, "shelf", selectedShelf.id);
       const canDelete = plan.nonEmptyBoxIds.length === 0;
+      const existingNumbers = racksForShelf.map((r) => r.number);
       return {
         kind: "rack",
         parentId: selectedShelf.id,
         parentPath: [freezerLabel, shelfLabel],
-        nextNumber: getNextEntityNumber(racksForShelf.map((r) => r.number)),
+        existingNumbers,
+        nextNumber: getNextEntityNumber(existingNumbers),
         title: "Racks",
         addLabel: "Add Rack",
         deleteLabel: "Delete Shelf",
@@ -447,11 +454,13 @@
     if (!selectedDrawer) {
       const plan = getEntityDeletionPlan(database, "rack", selectedRack.id);
       const canDelete = plan.nonEmptyBoxIds.length === 0;
+      const existingNumbers = drawersForRack.map((d) => d.number);
       return {
         kind: "drawer",
         parentId: selectedRack.id,
         parentPath: [freezerLabel, shelfLabel, rackLabel],
-        nextNumber: getNextEntityNumber(drawersForRack.map((d) => d.number)),
+        existingNumbers,
+        nextNumber: getNextEntityNumber(existingNumbers),
         title: "Drawers",
         addLabel: "Add Drawer",
         deleteLabel: "Delete Rack",
@@ -491,11 +500,13 @@
     );
     const canDeleteDrawer = drawerPlan.nonEmptyBoxIds.length === 0;
 
+    const existingBoxNumbers = boxesForDrawer.map((b) => b.number);
     return {
       kind: "box",
       parentId: selectedDrawer.id,
       parentPath: [freezerLabel, shelfLabel, rackLabel, drawerLabel],
-      nextNumber: getNextEntityNumber(boxesForDrawer.map((b) => b.number)),
+      existingNumbers: existingBoxNumbers,
+      nextNumber: getNextEntityNumber(existingBoxNumbers),
       title: "Boxes",
       addLabel: "Add Box",
       deleteLabel: "Delete Drawer",
@@ -630,6 +641,7 @@
         kind={currentGrid.kind}
         parentId={currentGrid.parentId}
         parentPath={currentGrid.parentPath}
+        existingNumbers={currentGrid.existingNumbers}
         nextNumber={currentGrid.nextNumber}
         {existingOwners}
         existingCategories={database.categories}

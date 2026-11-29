@@ -6,7 +6,6 @@ import {
   type EntityKind,
   type FreezerDatabase,
   getEntityDeletionPlan,
-  getNextEntityNumber,
   GRID_COLS,
   GRID_ROWS,
   type UpdateEntityRequest,
@@ -81,9 +80,11 @@ export function getDatabase(): FreezerDatabase {
 }
 
 /**
- * Appends a new entity row to the corresponding `DB_*` sheet with an
- * auto-computed next entity number, leaving formula-generated (`ID`) and extra
- * columns untouched, then returns the created ID and refreshed database.
+ * Appends a new entity row to the corresponding `DB_*` sheet with the
+ * requested entity number, leaving formula-generated (`ID`) and extra columns
+ * untouched, then returns the created ID and refreshed database. If the
+ * requested number already exists, returns a structured duplicate-number
+ * rejection along with the refreshed database.
  */
 export function createEntity(
   request: CreateEntityRequest
@@ -96,9 +97,22 @@ export function createEntity(
   lock.waitLock(30_000);
   try {
     const ss = getActiveSpreadsheetOrThrow();
-    const { createdId, createdNumber } = writeNewEntityRow(ss, request);
+    const result = writeNewEntityRow(ss, request);
     const database = getDatabase();
-    return { createdId, createdNumber, database };
+    if (!result.ok) {
+      return {
+        ok: false,
+        reason: "duplicate_number",
+        error: result.error,
+        database,
+      };
+    }
+    return {
+      ok: true,
+      createdId: result.createdId,
+      createdNumber: result.createdNumber,
+      database,
+    };
   } finally {
     lock.releaseLock();
   }
@@ -173,12 +187,20 @@ function getActiveSpreadsheetOrThrow(): Spreadsheet {
   return ss;
 }
 
+type WriteNewEntityResult =
+  | { ok: true; createdId: string; createdNumber: number }
+  | { ok: false; error: string };
+
 function writeNewEntityRow(
   ss: Spreadsheet,
   request: CreateEntityRequest
-): { createdId: string; createdNumber: number } {
+): WriteNewEntityResult {
   switch (request.kind) {
     case "freezer": {
+      const requestedNumber = validateRequestedNumber(
+        request.number,
+        "Freezer"
+      );
       const sheet = getSheetOrThrow(ss, "DB_Freezers");
       const values = sheet.getDataRange().getDisplayValues();
       const headers = buildHeaderIndex("DB_Freezers", values, [
@@ -187,14 +209,21 @@ function writeNewEntityRow(
         "Freezer Number",
       ]);
       const numberCol = getHeaderCol(headers, "Freezer Number");
-      const nextNumber = computeNextNumberFromRows(values, numberCol);
+      if (hasExistingNumberInRows(values, numberCol, requestedNumber)) {
+        return {
+          ok: false,
+          error:
+            `Freezer ${requestedNumber} already exists. ` +
+            "Choose a different number.",
+        };
+      }
       const writes: CellWrite[] = [
         {
           header: "Freezer Name",
           value: (request.name ?? "").trim(),
           plainText: true,
         },
-        { header: "Freezer Number", value: nextNumber },
+        { header: "Freezer Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
         sheet,
@@ -204,12 +233,13 @@ function writeNewEntityRow(
         [getHeaderCol(headers, "ID"), numberCol],
         writes
       );
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "shelf": {
       const freezerId = (request.freezerId ?? "").trim();
       assertParentExists(ss, "DB_Freezers", freezerId, "Freezer");
+      const requestedNumber = validateRequestedNumber(request.number, "Shelf");
 
       const sheet = getSheetOrThrow(ss, "DB_Shelves");
       const values = sheet.getDataRange().getDisplayValues();
@@ -220,13 +250,22 @@ function writeNewEntityRow(
       ]);
       const parentCol = getHeaderCol(headers, "Freezer ID");
       const numberCol = getHeaderCol(headers, "Shelf Number");
-      const nextNumber = computeNextNumberFromRows(values, numberCol, {
-        col: parentCol,
-        value: freezerId,
-      });
+      if (
+        hasExistingNumberInRows(values, numberCol, requestedNumber, {
+          col: parentCol,
+          value: freezerId,
+        })
+      ) {
+        return {
+          ok: false,
+          error:
+            `Shelf ${requestedNumber} already exists in this freezer. ` +
+            "Choose a different number.",
+        };
+      }
       const writes: CellWrite[] = [
         { header: "Freezer ID", value: freezerId, plainText: true },
-        { header: "Shelf Number", value: nextNumber },
+        { header: "Shelf Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
         sheet,
@@ -236,12 +275,13 @@ function writeNewEntityRow(
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
         writes
       );
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "rack": {
       const shelfId = (request.shelfId ?? "").trim();
       assertParentExists(ss, "DB_Shelves", shelfId, "Shelf");
+      const requestedNumber = validateRequestedNumber(request.number, "Rack");
 
       const sheet = getSheetOrThrow(ss, "DB_Racks");
       const values = sheet.getDataRange().getDisplayValues();
@@ -252,13 +292,22 @@ function writeNewEntityRow(
       ]);
       const parentCol = getHeaderCol(headers, "Shelf ID");
       const numberCol = getHeaderCol(headers, "Rack Number");
-      const nextNumber = computeNextNumberFromRows(values, numberCol, {
-        col: parentCol,
-        value: shelfId,
-      });
+      if (
+        hasExistingNumberInRows(values, numberCol, requestedNumber, {
+          col: parentCol,
+          value: shelfId,
+        })
+      ) {
+        return {
+          ok: false,
+          error:
+            `Rack ${requestedNumber} already exists on this shelf. ` +
+            "Choose a different number.",
+        };
+      }
       const writes: CellWrite[] = [
         { header: "Shelf ID", value: shelfId, plainText: true },
-        { header: "Rack Number", value: nextNumber },
+        { header: "Rack Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
         sheet,
@@ -268,12 +317,13 @@ function writeNewEntityRow(
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
         writes
       );
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "drawer": {
       const rackId = (request.rackId ?? "").trim();
       assertParentExists(ss, "DB_Racks", rackId, "Rack");
+      const requestedNumber = validateRequestedNumber(request.number, "Drawer");
 
       const sheet = getSheetOrThrow(ss, "DB_Drawers");
       const values = sheet.getDataRange().getDisplayValues();
@@ -284,13 +334,22 @@ function writeNewEntityRow(
       ]);
       const parentCol = getHeaderCol(headers, "Rack ID");
       const numberCol = getHeaderCol(headers, "Drawer Number");
-      const nextNumber = computeNextNumberFromRows(values, numberCol, {
-        col: parentCol,
-        value: rackId,
-      });
+      if (
+        hasExistingNumberInRows(values, numberCol, requestedNumber, {
+          col: parentCol,
+          value: rackId,
+        })
+      ) {
+        return {
+          ok: false,
+          error:
+            `Drawer ${requestedNumber} already exists in this rack. ` +
+            "Choose a different number.",
+        };
+      }
       const writes: CellWrite[] = [
         { header: "Rack ID", value: rackId, plainText: true },
-        { header: "Drawer Number", value: nextNumber },
+        { header: "Drawer Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
         sheet,
@@ -300,12 +359,13 @@ function writeNewEntityRow(
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
         writes
       );
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     case "box": {
       const drawerId = (request.drawerId ?? "").trim();
       assertParentExists(ss, "DB_Drawers", drawerId, "Drawer");
+      const requestedNumber = validateRequestedNumber(request.number, "Box");
 
       const owner = (request.owner ?? "").trim();
       if (!owner) {
@@ -327,13 +387,22 @@ function writeNewEntityRow(
       ]);
       const parentCol = getHeaderCol(headers, "Drawer ID");
       const numberCol = getHeaderCol(headers, "Box Number");
-      const nextNumber = computeNextNumberFromRows(values, numberCol, {
-        col: parentCol,
-        value: drawerId,
-      });
+      if (
+        hasExistingNumberInRows(values, numberCol, requestedNumber, {
+          col: parentCol,
+          value: drawerId,
+        })
+      ) {
+        return {
+          ok: false,
+          error:
+            `Box ${requestedNumber} already exists in this drawer. ` +
+            "Choose a different number.",
+        };
+      }
       const writes: CellWrite[] = [
         { header: "Drawer ID", value: drawerId, plainText: true },
-        { header: "Box Number", value: nextNumber },
+        { header: "Box Number", value: requestedNumber },
         {
           header: "Box Name",
           value: (request.name ?? "").trim(),
@@ -364,7 +433,7 @@ function writeNewEntityRow(
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
         writes
       );
-      return { createdId, createdNumber: nextNumber };
+      return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
     default: {
@@ -439,12 +508,26 @@ function assertParentExists(
   throw new Error(`${parentLabel} "${parentId}" was not found.`);
 }
 
-function computeNextNumberFromRows(
+function validateRequestedNumber(
+  rawNumber: unknown,
+  entityLabel: string
+): number {
+  if (
+    typeof rawNumber !== "number" ||
+    !Number.isInteger(rawNumber) ||
+    rawNumber < 1
+  ) {
+    throw new Error(`${entityLabel} number must be a positive integer.`);
+  }
+  return rawNumber;
+}
+
+function hasExistingNumberInRows(
   values: string[][],
   numberCol: number,
+  targetNumber: number,
   parentFilter?: { col: number; value: string }
-): number {
-  const numbers: number[] = [];
+): boolean {
   for (let i = 2; i < values.length; i++) {
     const row = values[i];
     if (
@@ -456,11 +539,11 @@ function computeNextNumberFromRows(
     const rawNum = (row[numberCol] ?? "").trim();
     if (!rawNum) continue;
     const parsed = Number(rawNum);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      numbers.push(parsed);
+    if (Number.isInteger(parsed) && parsed === targetNumber) {
+      return true;
     }
   }
-  return getNextEntityNumber(numbers);
+  return false;
 }
 
 function findNextAppendRow(
