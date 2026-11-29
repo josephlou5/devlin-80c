@@ -3,13 +3,23 @@
 
   interface Props {
     box: Box;
+    selectedCellKey?: string | null;
+    onSelectCell?: (cellKey: string | null) => void;
   }
 
-  const { box }: Props = $props();
+  let {
+    box,
+    selectedCellKey = $bindable<string | null>(null),
+    onSelectCell,
+  }: Props = $props();
 
-  let selectedCellKey = $state<string | null>(null);
   let hoveredRow = $state<number | null>(null);
   let hoveredCol = $state<number | null>(null);
+
+  function selectCell(nextKey: string | null) {
+    selectedCellKey = nextKey;
+    onSelectCell?.(nextKey);
+  }
 
   function clearHover() {
     hoveredRow = null;
@@ -40,9 +50,8 @@
   });
 
   $effect(() => {
-    // Reset cell inspection whenever a different box is selected.
+    // Clear hover whenever a different box is selected.
     void box.id;
-    selectedCellKey = null;
     clearHover();
   });
 </script>
@@ -160,7 +169,7 @@
         <button
           type="button"
           class="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline"
-          onclick={() => (selectedCellKey = null)}
+          onclick={() => selectCell(null)}
         >
           Clear selection
         </button>
@@ -256,8 +265,7 @@
                       hoveredCol = colIndex;
                     }}
                     onblur={clearHover}
-                    onclick={() =>
-                      (selectedCellKey = isSelected ? null : cellKey)}
+                    onclick={() => selectCell(isSelected ? null : cellKey)}
                   >
                     <span
                       class={[

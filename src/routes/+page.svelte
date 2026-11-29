@@ -1,7 +1,4 @@
 <script lang="ts">
-  import { CircleAlert, RefreshCw } from "@lucide/svelte";
-  import { onMount } from "svelte";
-
   import BoxDetails from "$components/BoxDetails.svelte";
   import BreadcrumbNav, {
     type BreadcrumbLevel,
@@ -9,18 +6,9 @@
   import EntityGrid, {
     type EntityCardItem,
   } from "$components/EntityGrid.svelte";
-  import { fetchDatabase } from "$lib/api";
-  import type { Box, FreezerDatabase } from "$lib/types";
-
-  let database = $state<FreezerDatabase | null>(null);
-  let isLoading = $state(true);
-  let errorMessage = $state<string | null>(null);
-
-  let selectedFreezerId = $state<string | null>(null);
-  let selectedShelfId = $state<string | null>(null);
-  let selectedRackId = $state<string | null>(null);
-  let selectedDrawerId = $state<string | null>(null);
-  let selectedBoxId = $state<string | null>(null);
+  import { db } from "$lib/database.svelte";
+  import { browseState } from "$lib/navigation.svelte";
+  import { summarizeBoxContent } from "$lib/search";
 
   function formatCount(
     count: number,
@@ -30,167 +18,46 @@
     return `${count} ${count === 1 ? singular : plural}`;
   }
 
-  function summarizeBoxContent(box: Box): string {
-    const filledCells = box.grid.reduce(
-      (total, row) =>
-        total + row.filter((cell) => cell.trim().length > 0).length,
-      0
-    );
-    const hasOverride = box.override.trim().length > 0;
-    if (hasOverride && filledCells > 0) {
-      return `Override + ${filledCells} / 81 filled`;
-    }
-    if (hasOverride) return "Whole-box override";
-    if (filledCells > 0) return `${filledCells} / 81 filled`;
-    return "Empty";
-  }
-
-  async function loadDatabase() {
-    isLoading = true;
-    errorMessage = null;
-    try {
-      const data = await fetchDatabase();
-      database = data;
-
-      // Drop any selection whose ID no longer exists after a refresh.
-      if (
-        selectedFreezerId &&
-        !data.freezers.some((f) => f.id === selectedFreezerId)
-      ) {
-        resetSelection();
-      } else if (
-        selectedShelfId &&
-        !data.shelves.some((s) => s.id === selectedShelfId)
-      ) {
-        selectedShelfId = null;
-        selectedRackId = null;
-        selectedDrawerId = null;
-        selectedBoxId = null;
-      } else if (
-        selectedRackId &&
-        !data.racks.some((r) => r.id === selectedRackId)
-      ) {
-        selectedRackId = null;
-        selectedDrawerId = null;
-        selectedBoxId = null;
-      } else if (
-        selectedDrawerId &&
-        !data.drawers.some((d) => d.id === selectedDrawerId)
-      ) {
-        selectedDrawerId = null;
-        selectedBoxId = null;
-      } else if (
-        selectedBoxId &&
-        !data.boxes.some((b) => b.id === selectedBoxId)
-      ) {
-        selectedBoxId = null;
-      }
-    } catch (error) {
-      errorMessage =
-        error instanceof Error
-          ? error.message
-          : String(error ?? "Unknown error");
-    } finally {
-      isLoading = false;
-    }
-  }
-
-  onMount(() => {
-    void loadDatabase();
-  });
-
-  function resetSelection() {
-    selectedFreezerId = null;
-    selectedShelfId = null;
-    selectedRackId = null;
-    selectedDrawerId = null;
-    selectedBoxId = null;
-  }
-
-  function clearShelf() {
-    selectedShelfId = null;
-    selectedRackId = null;
-    selectedDrawerId = null;
-    selectedBoxId = null;
-  }
-
-  function clearRack() {
-    selectedRackId = null;
-    selectedDrawerId = null;
-    selectedBoxId = null;
-  }
-
-  function clearDrawer() {
-    selectedDrawerId = null;
-    selectedBoxId = null;
-  }
-
-  function clearBox() {
-    selectedBoxId = null;
-  }
-
-  function selectFreezer(id: string) {
-    selectedFreezerId = id;
-    clearShelf();
-  }
-
-  function selectShelf(id: string) {
-    selectedShelfId = id;
-    clearRack();
-  }
-
-  function selectRack(id: string) {
-    selectedRackId = id;
-    clearDrawer();
-  }
-
-  function selectDrawer(id: string) {
-    selectedDrawerId = id;
-    clearBox();
-  }
-
-  function selectBox(id: string) {
-    selectedBoxId = id;
-  }
+  const database = $derived(db.data);
 
   const shelvesForFreezer = $derived(
-    database && selectedFreezerId
-      ? database.shelves.filter((s) => s.freezerId === selectedFreezerId)
+    database && browseState.freezerId
+      ? database.shelves.filter((s) => s.freezerId === browseState.freezerId)
       : []
   );
 
   const racksForShelf = $derived(
-    database && selectedShelfId
-      ? database.racks.filter((r) => r.shelfId === selectedShelfId)
+    database && browseState.shelfId
+      ? database.racks.filter((r) => r.shelfId === browseState.shelfId)
       : []
   );
 
   const drawersForRack = $derived(
-    database && selectedRackId
-      ? database.drawers.filter((d) => d.rackId === selectedRackId)
+    database && browseState.rackId
+      ? database.drawers.filter((d) => d.rackId === browseState.rackId)
       : []
   );
 
   const boxesForDrawer = $derived(
-    database && selectedDrawerId
-      ? database.boxes.filter((b) => b.drawerId === selectedDrawerId)
+    database && browseState.drawerId
+      ? database.boxes.filter((b) => b.drawerId === browseState.drawerId)
       : []
   );
 
   const selectedFreezer = $derived(
-    database?.freezers.find((f) => f.id === selectedFreezerId) ?? null
+    database?.freezers.find((f) => f.id === browseState.freezerId) ?? null
   );
   const selectedShelf = $derived(
-    shelvesForFreezer.find((s) => s.id === selectedShelfId) ?? null
+    shelvesForFreezer.find((s) => s.id === browseState.shelfId) ?? null
   );
   const selectedRack = $derived(
-    racksForShelf.find((r) => r.id === selectedRackId) ?? null
+    racksForShelf.find((r) => r.id === browseState.rackId) ?? null
   );
   const selectedDrawer = $derived(
-    drawersForRack.find((d) => d.id === selectedDrawerId) ?? null
+    drawersForRack.find((d) => d.id === browseState.drawerId) ?? null
   );
   const selectedBox = $derived(
-    boxesForDrawer.find((b) => b.id === selectedBoxId) ?? null
+    boxesForDrawer.find((b) => b.id === browseState.boxId) ?? null
   );
 
   const breadcrumbLevels = $derived.by<BreadcrumbLevel[]>(() => {
@@ -204,7 +71,7 @@
         allLabel: "All Freezers",
         selectedId: selectedFreezer.id,
         options: database.freezers.map((freezer) => {
-          const shelfCount = database!.shelves.filter(
+          const shelfCount = database.shelves.filter(
             (s) => s.freezerId === freezer.id
           ).length;
           const baseLabel = freezer.name || `Freezer ${freezer.number}`;
@@ -215,8 +82,8 @@
             sublabel: freezer.name ? `Freezer ${freezer.number}` : undefined,
           };
         }),
-        onSelect: selectFreezer,
-        onSelectAll: resetSelection,
+        onSelect: (id) => browseState.selectFreezer(id),
+        onSelectAll: () => browseState.reset(),
       });
     }
 
@@ -227,7 +94,7 @@
         allLabel: "All Shelves",
         selectedId: selectedShelf.id,
         options: shelvesForFreezer.map((shelf) => {
-          const rackCount = database!.racks.filter(
+          const rackCount = database.racks.filter(
             (r) => r.shelfId === shelf.id
           ).length;
           const count = formatCount(rackCount, "rack", "racks");
@@ -236,8 +103,8 @@
             label: `Shelf ${shelf.number} (${count})`,
           };
         }),
-        onSelect: selectShelf,
-        onSelectAll: clearShelf,
+        onSelect: (id) => browseState.selectShelf(id),
+        onSelectAll: () => browseState.clearShelf(),
       });
     }
 
@@ -248,7 +115,7 @@
         allLabel: "All Racks",
         selectedId: selectedRack.id,
         options: racksForShelf.map((rack) => {
-          const drawerCount = database!.drawers.filter(
+          const drawerCount = database.drawers.filter(
             (d) => d.rackId === rack.id
           ).length;
           const count = formatCount(drawerCount, "drawer", "drawers");
@@ -257,8 +124,8 @@
             label: `Rack ${rack.number} (${count})`,
           };
         }),
-        onSelect: selectRack,
-        onSelectAll: clearRack,
+        onSelect: (id) => browseState.selectRack(id),
+        onSelectAll: () => browseState.clearRack(),
       });
     }
 
@@ -269,7 +136,7 @@
         allLabel: "All Drawers",
         selectedId: selectedDrawer.id,
         options: drawersForRack.map((drawer) => {
-          const boxCount = database!.boxes.filter(
+          const boxCount = database.boxes.filter(
             (b) => b.drawerId === drawer.id
           ).length;
           const count = formatCount(boxCount, "box", "boxes");
@@ -278,8 +145,8 @@
             label: `Drawer ${drawer.number} (${count})`,
           };
         }),
-        onSelect: selectDrawer,
-        onSelectAll: clearDrawer,
+        onSelect: (id) => browseState.selectDrawer(id),
+        onSelectAll: () => browseState.clearDrawer(),
       });
     }
 
@@ -300,8 +167,8 @@
                 .join(" · ") || undefined,
           };
         }),
-        onSelect: selectBox,
-        onSelectAll: clearBox,
+        onSelect: (id) => browseState.selectBox(id),
+        onSelectAll: () => browseState.clearBox(),
       });
     }
 
@@ -320,9 +187,9 @@
       return {
         title: "Freezers",
         emptyMessage: "No freezers found in this spreadsheet.",
-        onSelect: selectFreezer,
+        onSelect: (id) => browseState.selectFreezer(id),
         items: database.freezers.map((freezer) => {
-          const shelfCount = database!.shelves.filter(
+          const shelfCount = database.shelves.filter(
             (s) => s.freezerId === freezer.id
           ).length;
           return {
@@ -339,9 +206,9 @@
       return {
         title: "Shelves",
         emptyMessage: "No shelves in this freezer.",
-        onSelect: selectShelf,
+        onSelect: (id) => browseState.selectShelf(id),
         items: shelvesForFreezer.map((shelf) => {
-          const rackCount = database!.racks.filter(
+          const rackCount = database.racks.filter(
             (r) => r.shelfId === shelf.id
           ).length;
           return {
@@ -357,9 +224,9 @@
       return {
         title: "Racks",
         emptyMessage: "No racks on this shelf.",
-        onSelect: selectRack,
+        onSelect: (id) => browseState.selectRack(id),
         items: racksForShelf.map((rack) => {
-          const drawerCount = database!.drawers.filter(
+          const drawerCount = database.drawers.filter(
             (d) => d.rackId === rack.id
           ).length;
           return {
@@ -375,9 +242,9 @@
       return {
         title: "Drawers",
         emptyMessage: "No drawers in this rack.",
-        onSelect: selectDrawer,
+        onSelect: (id) => browseState.selectDrawer(id),
         items: drawersForRack.map((drawer) => {
-          const boxCount = database!.boxes.filter(
+          const boxCount = database.boxes.filter(
             (b) => b.drawerId === drawer.id
           ).length;
           return {
@@ -392,7 +259,7 @@
     return {
       title: "Boxes",
       emptyMessage: "No boxes in this drawer.",
-      onSelect: selectBox,
+      onSelect: (id) => browseState.selectBox(id),
       items: boxesForDrawer.map((box) => ({
         id: box.id,
         label: box.name || `Box ${box.number}`,
@@ -410,77 +277,17 @@
   });
 </script>
 
-<svelte:head>
-  <title>Devlin Lab -80ºC Freezers</title>
-</svelte:head>
+{#if breadcrumbLevels.length > 0}
+  <BreadcrumbNav levels={breadcrumbLevels} />
+{/if}
 
-<div class="flex flex-col gap-5">
-  <header
-    class="border-border flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-center sm:justify-between"
-  >
-    <div>
-      <h1 class="text-foreground text-3xl font-bold tracking-tight">
-        Devlin Lab -80ºC Freezers
-      </h1>
-      {#if database?.spreadsheetName}
-        <p class="text-muted-foreground mt-1 text-sm">
-          {database.spreadsheetName}
-        </p>
-      {/if}
-    </div>
-
-    <button
-      type="button"
-      disabled={isLoading}
-      class="border-border bg-card text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-2 self-start rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
-      onclick={() => void loadDatabase()}
-    >
-      <RefreshCw class={isLoading ? "animate-spin" : ""} />
-      {isLoading ? "Loading..." : "Refresh"}
-    </button>
-  </header>
-
-  {#if errorMessage}
-    <div
-      role="alert"
-      class="border-destructive/40 bg-destructive/10 text-destructive flex items-start justify-between gap-3 rounded-lg border p-4 text-sm"
-    >
-      <div class="flex items-start gap-2.5">
-        <CircleAlert class="mt-0.5 shrink-0" />
-        <div>
-          <p class="font-semibold">Failed to load spreadsheet data</p>
-          <p class="mt-0.5">{errorMessage}</p>
-        </div>
-      </div>
-      <button
-        type="button"
-        class="border-destructive/40 hover:bg-destructive/10 shrink-0 cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium"
-        onclick={() => void loadDatabase()}
-      >
-        Retry
-      </button>
-    </div>
-  {:else if isLoading && !database}
-    <div
-      class="border-border bg-card text-muted-foreground flex items-center justify-center gap-2.5 rounded-lg border p-12 text-sm"
-    >
-      <RefreshCw class="animate-spin" />
-      Loading freezer inventory...
-    </div>
-  {:else if database}
-    {#if breadcrumbLevels.length > 0}
-      <BreadcrumbNav levels={breadcrumbLevels} />
-    {/if}
-
-    {#if selectedBox}
-      <BoxDetails box={selectedBox} />
-    {:else if currentGrid}
-      <EntityGrid
-        title={currentGrid.title}
-        items={currentGrid.items}
-        emptyMessage={currentGrid.emptyMessage}
-        onSelect={currentGrid.onSelect}
-      />
-    {/if}
-  {/if}
-</div>
+{#if selectedBox}
+  <BoxDetails box={selectedBox} bind:selectedCellKey={browseState.cellKey} />
+{:else if currentGrid}
+  <EntityGrid
+    title={currentGrid.title}
+    items={currentGrid.items}
+    emptyMessage={currentGrid.emptyMessage}
+    onSelect={currentGrid.onSelect}
+  />
+{/if}
