@@ -535,7 +535,7 @@
             id="edit-box-owner"
             value={draftOwner}
             options={existingOwners}
-            placeholder="Optional owner name"
+            placeholder="Owner name"
             disabled={isSaving}
             onChange={(next) => (draftOwner = next)}
           />
@@ -601,7 +601,7 @@
           <textarea
             id="edit-box-notes"
             rows="3"
-            placeholder="Optional notes"
+            placeholder="Notes"
             disabled={isSaving}
             bind:value={draftNotes}
             class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-20 w-full resize-y rounded-md border px-2.5 py-1.5 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"

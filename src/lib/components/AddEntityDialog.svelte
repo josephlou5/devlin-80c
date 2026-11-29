@@ -364,7 +364,7 @@
           <input
             id="add-entity-name"
             type="text"
-            placeholder="Optional display name"
+            placeholder="Display name"
             disabled={isSubmitting}
             bind:value={name}
             class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full rounded-md border px-3 py-2 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
@@ -384,7 +384,7 @@
             id="add-entity-owner"
             value={owner}
             options={existingOwners}
-            placeholder="Optional owner name"
+            placeholder="Owner name"
             disabled={isSubmitting}
             onChange={(next) => (owner = next)}
           />
@@ -446,7 +446,7 @@
           <textarea
             id="add-entity-notes"
             rows="2"
-            placeholder="Optional notes"
+            placeholder="Notes"
             disabled={isSubmitting}
             bind:value={notes}
             class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-16 w-full resize-y rounded-md border px-3 py-2 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
