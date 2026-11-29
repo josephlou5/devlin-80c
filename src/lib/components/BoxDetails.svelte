@@ -3,10 +3,9 @@
 
   interface Props {
     box: Box;
-    locationPath: string;
   }
 
-  const { box, locationPath }: Props = $props();
+  const { box }: Props = $props();
 
   let selectedCellKey = $state<string | null>(null);
 
@@ -45,21 +44,14 @@
   aria-label="Box details"
 >
   <div
-    class="border-border flex flex-col gap-1 border-b pb-4 sm:flex-row sm:items-start sm:justify-between"
+    class="border-border flex flex-col gap-1 border-b pb-4 sm:flex-row sm:items-center sm:justify-between"
   >
-    <div class="min-w-0">
-      <div class="flex flex-wrap items-center gap-2">
-        <h2 class="text-foreground text-2xl font-bold tracking-tight">
-          {box.name || `Box ${box.number}`}
-        </h2>
-        <span
-          class="bg-secondary text-secondary-foreground rounded-md px-2 py-0.5 font-mono text-sm font-medium"
-        >
-          {box.id}
-        </span>
-      </div>
-      <p class="text-muted-foreground mt-1 text-sm">{locationPath}</p>
-    </div>
+    <h2 class="text-foreground min-w-0 text-2xl font-bold tracking-tight">
+      {box.name || `Box ${box.number}`}
+    </h2>
+    <span class="text-muted-foreground shrink-0 font-mono text-xs">
+      {box.id}
+    </span>
   </div>
 
   <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -135,7 +127,7 @@
 
   <div class="flex flex-col gap-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="text-foreground text-sm font-semibold">9x9 Grid (A1-I9)</h3>
+      <h3 class="text-foreground text-sm font-semibold">Grid</h3>
       <span class="text-muted-foreground text-xs">
         {filledCount} / 81 filled
       </span>
