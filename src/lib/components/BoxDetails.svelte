@@ -1,23 +1,49 @@
 <script lang="ts">
+  import {
+    CircleAlert,
+    LoaderCircle,
+    Pencil,
+    Plus,
+    Save,
+    X,
+  } from "@lucide/svelte";
   import { cubicOut } from "svelte/easing";
   import { slide } from "svelte/transition";
 
+  import ComboboxInput from "$components/ComboboxInput.svelte";
+  import { db } from "$lib/database.svelte";
   import { type Box, GRID_COLS, GRID_ROWS } from "$lib/types";
 
   interface Props {
     box: Box;
     selectedCellKey?: string | null;
+    existingOwners?: string[];
+    existingCategories?: string[];
     onSelectCell?: (cellKey: string | null) => void;
   }
 
   let {
     box,
     selectedCellKey = $bindable<string | null>(null),
+    existingOwners = [],
+    existingCategories = [],
     onSelectCell,
   }: Props = $props();
 
   let hoveredRow = $state<number | null>(null);
   let hoveredCol = $state<number | null>(null);
+
+  let isEditing = $state(false);
+  let isSaving = $state(false);
+  let saveError = $state<string | null>(null);
+  let draftName = $state("");
+  let draftOwner = $state("");
+  let draftCategories = $state<string[]>([]);
+  let customCategories = $state<string[]>([]);
+  let newCategoryInput = $state("");
+  let draftNotes = $state("");
+  let draftOverride = $state("");
+  let draftGrid = $state<string[][]>([]);
 
   function selectCell(nextKey: string | null) {
     selectedCellKey = nextKey;
@@ -29,8 +55,103 @@
     hoveredCol = null;
   }
 
+  function startEditing() {
+    draftName = box.name;
+    draftOwner = box.owner;
+    draftCategories = [...box.categories];
+    customCategories = [];
+    newCategoryInput = "";
+    draftNotes = box.notes;
+    draftOverride = box.override;
+    draftGrid = GRID_ROWS.map((_, r) =>
+      GRID_COLS.map((__, c) => box.grid[r]?.[c] ?? "")
+    );
+    saveError = null;
+    isEditing = true;
+  }
+
+  function cancelEditing() {
+    if (isSaving) return;
+    isEditing = false;
+    saveError = null;
+  }
+
+  const availableCategories = $derived.by(() => {
+    const combined: string[] = [];
+    for (const category of [
+      ...existingCategories,
+      ...draftCategories,
+      ...customCategories,
+    ]) {
+      if (!combined.includes(category)) {
+        combined.push(category);
+      }
+    }
+    return combined;
+  });
+
+  function toggleCategory(category: string) {
+    if (draftCategories.includes(category)) {
+      draftCategories = draftCategories.filter((c) => c !== category);
+    } else {
+      draftCategories = [...draftCategories, category];
+    }
+  }
+
+  function addCustomCategory() {
+    const cleaned = newCategoryInput.replace(/[\r\n]+/g, " ").trim();
+    if (!cleaned) return;
+    if (!availableCategories.includes(cleaned)) {
+      customCategories = [...customCategories, cleaned];
+    }
+    if (!draftCategories.includes(cleaned)) {
+      draftCategories = [...draftCategories, cleaned];
+    }
+    newCategoryInput = "";
+  }
+
+  function updateDraftCell(rowIndex: number, colIndex: number, value: string) {
+    draftGrid[rowIndex][colIndex] = value;
+  }
+
+  async function handleSave(event: SubmitEvent) {
+    event.preventDefault();
+    if (isSaving) return;
+
+    const trimmedOwner = draftOwner.trim();
+    if (!trimmedOwner) {
+      saveError = "Owner is required when saving a box.";
+      return;
+    }
+
+    saveError = null;
+    isSaving = true;
+    try {
+      await db.updateEntity({
+        kind: "box",
+        id: box.id,
+        name: draftName.trim(),
+        owner: trimmedOwner,
+        categories: draftCategories,
+        notes: draftNotes.trim(),
+        override: draftOverride.trim(),
+        grid: draftGrid.map((row) => row.map((cell) => cell.trim())),
+      });
+      isEditing = false;
+    } catch (error) {
+      saveError =
+        error instanceof Error
+          ? error.message
+          : String(error ?? "Failed to save box.");
+    } finally {
+      isSaving = false;
+    }
+  }
+
+  const activeGrid = $derived(isEditing ? draftGrid : box.grid);
+
   const filledCount = $derived(
-    box.grid.reduce(
+    activeGrid.reduce(
       (total, row) =>
         total + row.filter((cell) => cell.trim().length > 0).length,
       0
@@ -48,14 +169,18 @@
     }
     return {
       key: selectedCellKey,
-      value: box.grid[rowIndex]?.[colIndex] ?? "",
+      rowIndex,
+      colIndex,
+      value: activeGrid[rowIndex]?.[colIndex] ?? "",
     };
   });
 
   $effect(() => {
-    // Clear hover whenever a different box is selected.
+    // Reset hover and exit edit mode whenever a different box is selected.
     void box.id;
     clearHover();
+    isEditing = false;
+    saveError = null;
   });
 </script>
 
@@ -63,236 +188,544 @@
   class="border-border bg-card flex flex-col gap-6 rounded-lg border p-5"
   aria-label="Box details"
 >
-  <div
-    class="border-border flex flex-col gap-1 border-b pb-4 sm:flex-row sm:items-center sm:justify-between"
-  >
-    <h2 class="text-foreground min-w-0 text-2xl font-bold tracking-tight">
-      {box.name || `Box ${box.number}`}
-    </h2>
-    <span class="text-muted-foreground shrink-0 font-mono text-xs">
-      {box.id}
-    </span>
-  </div>
-
-  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-    <div class="border-border bg-muted/30 rounded-md border p-3">
-      <dt
-        class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
-      >
-        Owner
-      </dt>
-      <dd class="text-foreground mt-1 text-sm">
-        {#if box.owner}
-          {box.owner}
-        {:else}
-          <span class="text-muted-foreground italic">None</span>
-        {/if}
-      </dd>
-    </div>
-
-    <div class="border-border bg-muted/30 rounded-md border p-3">
-      <dt
-        class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
-      >
-        Categories
-      </dt>
-      <dd class="mt-1.5 flex flex-wrap gap-1.5">
-        {#if box.categories.length > 0}
-          {#each box.categories as category (category)}
-            <span
-              class="bg-secondary text-secondary-foreground rounded-full px-2.5 py-0.5 text-xs font-medium"
-            >
-              {category}
-            </span>
-          {/each}
-        {:else}
-          <span class="text-muted-foreground text-sm italic">None</span>
-        {/if}
-      </dd>
-    </div>
-
-    <div class="border-border bg-muted/30 rounded-md border p-3">
-      <dt
-        class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
-      >
-        Notes
-      </dt>
-      <dd class="text-foreground mt-1 text-sm whitespace-pre-wrap">
-        {#if box.notes.trim()}
-          {box.notes}
-        {:else}
-          <span class="text-muted-foreground italic">None</span>
-        {/if}
-      </dd>
-    </div>
-  </dl>
-
-  <div class="flex flex-col gap-2">
-    <div class="flex items-baseline justify-between gap-2">
-      <h3 class="text-foreground text-sm font-semibold">
-        Override (Whole-Box Content)
-      </h3>
-    </div>
-    <div
-      class={[
-        "rounded-md border p-3 text-sm whitespace-pre-wrap",
-        box.override.trim()
-          ? "border-border bg-muted/40 text-foreground"
-          : "border-border text-muted-foreground border-dashed italic",
-      ]}
-    >
-      {box.override.trim() ? box.override : "None"}
-    </div>
-  </div>
-
-  <div class="flex flex-col gap-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="text-foreground text-sm font-semibold">Grid</h3>
-      <span class="text-muted-foreground text-xs">
-        {filledCount} / 81 filled
-      </span>
-    </div>
-
-    {#if selectedCell}
+  {#if isEditing}
+    <form class="flex flex-col gap-6" onsubmit={handleSave}>
       <div
-        transition:slide={{ duration: 150, easing: cubicOut }}
-        class="border-border bg-muted/50 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
+        class="border-border flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-end sm:justify-between"
       >
-        <div class="flex items-baseline gap-2">
-          <span class="text-foreground font-mono font-semibold">
-            {selectedCell.key}:
-          </span>
-          <span class="text-foreground whitespace-pre-wrap">
-            {#if selectedCell.value.trim()}
-              {selectedCell.value}
+        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div class="flex items-center gap-2">
+            <label
+              for="edit-box-name"
+              class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+            >
+              Box Name
+            </label>
+            <span class="text-muted-foreground font-mono text-xs">
+              {box.id}
+            </span>
+          </div>
+          <input
+            id="edit-box-name"
+            type="text"
+            placeholder={`Box ${box.number}`}
+            disabled={isSaving}
+            bind:value={draftName}
+            class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full max-w-md rounded-md border px-3 py-1.5 text-lg font-semibold focus:ring-2 focus:outline-none disabled:opacity-50"
+          />
+        </div>
+
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={isSaving}
+            class="border-border bg-background text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            onclick={cancelEditing}
+          >
+            <X />
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSaving}
+            class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {#if isSaving}
+              <LoaderCircle class="animate-spin" />
+              Saving...
             {:else}
-              <span class="text-muted-foreground italic">Empty</span>
+              <Save />
+              Save Changes
             {/if}
+          </button>
+        </div>
+      </div>
+
+      {#if saveError}
+        <div
+          transition:slide={{ duration: 150, easing: cubicOut }}
+          role="alert"
+          class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-2 rounded-md border p-3 text-sm"
+        >
+          <CircleAlert class="mt-0.5 shrink-0" />
+          <span>{saveError}</span>
+        </div>
+      {/if}
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div
+          class="border-border bg-muted/30 flex flex-col gap-1.5 rounded-md border p-3"
+        >
+          <label
+            for="edit-box-owner"
+            class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+          >
+            Owner <span class="text-destructive">*</span>
+          </label>
+          <ComboboxInput
+            id="edit-box-owner"
+            value={draftOwner}
+            options={existingOwners}
+            placeholder="Enter owner name"
+            required
+            disabled={isSaving}
+            onChange={(next) => (draftOwner = next)}
+          />
+        </div>
+
+        <div
+          class="border-border bg-muted/30 flex flex-col gap-2 rounded-md border p-3"
+        >
+          <span
+            class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+          >
+            Categories
+          </span>
+          {#if availableCategories.length > 0}
+            <div class="flex flex-wrap gap-1.5">
+              {#each availableCategories as category (category)}
+                {@const isSelected = draftCategories.includes(category)}
+                <button
+                  type="button"
+                  aria-pressed={isSelected}
+                  disabled={isSaving}
+                  class={[
+                    "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                    isSelected
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-secondary-foreground hover:bg-accent",
+                  ]}
+                  onclick={() => toggleCategory(category)}
+                >
+                  {category}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <div class="flex gap-1.5">
+            <input
+              type="text"
+              aria-label="New category name"
+              placeholder="Add category..."
+              disabled={isSaving}
+              bind:value={newCategoryInput}
+              onkeydown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addCustomCategory();
+                }
+              }}
+              class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-w-0 flex-1 rounded-md border px-2.5 py-1 text-xs focus:ring-2 focus:outline-none disabled:opacity-50"
+            />
+            <button
+              type="button"
+              disabled={isSaving || !newCategoryInput.trim()}
+              class="border-border bg-background text-foreground hover:bg-accent inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              onclick={addCustomCategory}
+            >
+              <Plus />
+              Add
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="border-border bg-muted/30 flex flex-col gap-1.5 rounded-md border p-3"
+        >
+          <label
+            for="edit-box-notes"
+            class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+          >
+            Notes
+          </label>
+          <textarea
+            id="edit-box-notes"
+            rows="3"
+            placeholder="Optional notes"
+            disabled={isSaving}
+            bind:value={draftNotes}
+            class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-20 w-full resize-y rounded-md border px-2.5 py-1.5 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label
+          for="edit-box-override"
+          class="text-foreground text-sm font-semibold"
+        >
+          Override (Whole-Box Content)
+        </label>
+        <textarea
+          id="edit-box-override"
+          rows="2"
+          placeholder="Optional whole-box description"
+          disabled={isSaving}
+          bind:value={draftOverride}
+          class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-16 w-full resize-y rounded-md border p-3 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
+        ></textarea>
+      </div>
+
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-foreground text-sm font-semibold">Grid</h3>
+          <span class="text-muted-foreground text-xs">
+            {filledCount} / 81 filled
           </span>
         </div>
-        <button
-          type="button"
-          class="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline"
-          onclick={() => selectCell(null)}
-        >
-          Clear selection
-        </button>
-      </div>
-    {/if}
 
-    <div class="overflow-x-auto">
-      <table
-        class="w-full min-w-180 table-fixed border-collapse"
-        onmouseleave={clearHover}
-      >
-        <thead>
-          <tr>
-            <th
-              class="text-muted-foreground w-9 p-1.5 text-xs font-semibold"
-              onmouseenter={clearHover}
-            >
-              <span class="sr-only">Row</span>
-            </th>
-            {#each GRID_COLS as col, colIndex (col)}
-              <th
-                scope="col"
-                class={[
-                  "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
-                  hoveredCol === colIndex
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground",
-                ]}
-                onmouseenter={() => {
-                  hoveredRow = null;
-                  hoveredCol = colIndex;
-                }}
-              >
-                {col}
-              </th>
-            {/each}
-          </tr>
-        </thead>
-        <tbody>
-          {#each GRID_ROWS as rowLetter, rowIndex (rowLetter)}
-            <tr>
-              <th
-                scope="row"
-                class={[
-                  "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
-                  hoveredRow === rowIndex
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground",
-                ]}
-                onmouseenter={() => {
-                  hoveredRow = rowIndex;
-                  hoveredCol = null;
-                }}
-              >
-                {rowLetter}
-              </th>
-              {#each GRID_COLS as col, colIndex (col)}
-                {@const cellKey = `${rowLetter}${col}`}
-                {@const cellValue = box.grid[rowIndex]?.[colIndex] ?? ""}
-                {@const hasValue = cellValue.trim().length > 0}
-                {@const isSelected = selectedCellKey === cellKey}
-                {@const isHovered =
-                  hoveredRow === rowIndex && hoveredCol === colIndex}
-                {@const isCrosshair =
-                  hoveredRow === rowIndex || hoveredCol === colIndex}
-                <td class="border-border border p-0 align-top">
-                  <button
-                    type="button"
-                    title={hasValue
-                      ? `${cellKey}: ${cellValue}`
-                      : `${cellKey}: Empty`}
-                    aria-pressed={isSelected}
+        <div class="overflow-x-auto">
+          <table
+            class="w-full min-w-180 table-fixed border-collapse"
+            onmouseleave={clearHover}
+          >
+            <thead>
+              <tr>
+                <th
+                  class="text-muted-foreground w-9 p-1.5 text-xs font-semibold"
+                  onmouseenter={clearHover}
+                >
+                  <span class="sr-only">Row</span>
+                </th>
+                {#each GRID_COLS as col, colIndex (col)}
+                  <th
+                    scope="col"
                     class={[
-                      "flex h-16 w-full cursor-pointer flex-col justify-between p-1.5 text-left text-xs transition-colors",
-                      isSelected
-                        ? "bg-primary text-primary-foreground"
-                        : isHovered
-                          ? "bg-accent text-accent-foreground ring-foreground/25 ring-1 ring-inset"
-                          : isCrosshair
-                            ? hasValue
-                              ? "bg-accent/70 text-foreground"
-                              : "bg-muted/60 text-muted-foreground"
-                            : hasValue
-                              ? "bg-secondary/60 text-foreground"
-                              : "bg-background text-muted-foreground/60",
+                      "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                      hoveredCol === colIndex
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground",
+                    ]}
+                    onmouseenter={() => {
+                      hoveredRow = null;
+                      hoveredCol = colIndex;
+                    }}
+                  >
+                    {col}
+                  </th>
+                {/each}
+              </tr>
+            </thead>
+            <tbody>
+              {#each GRID_ROWS as rowLetter, rowIndex (rowLetter)}
+                <tr>
+                  <th
+                    scope="row"
+                    class={[
+                      "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                      hoveredRow === rowIndex
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground",
                     ]}
                     onmouseenter={() => {
                       hoveredRow = rowIndex;
-                      hoveredCol = colIndex;
+                      hoveredCol = null;
                     }}
-                    onfocus={() => {
-                      hoveredRow = rowIndex;
-                      hoveredCol = colIndex;
-                    }}
-                    onblur={clearHover}
-                    onclick={() => selectCell(isSelected ? null : cellKey)}
                   >
-                    <span
+                    {rowLetter}
+                  </th>
+                  {#each GRID_COLS as col, colIndex (col)}
+                    {@const cellKey = `${rowLetter}${col}`}
+                    {@const cellValue = draftGrid[rowIndex]?.[colIndex] ?? ""}
+                    {@const hasValue = cellValue.trim().length > 0}
+                    {@const isHovered =
+                      hoveredRow === rowIndex && hoveredCol === colIndex}
+                    {@const isCrosshair =
+                      hoveredRow === rowIndex || hoveredCol === colIndex}
+                    <td
                       class={[
-                        "font-mono text-[10px]",
-                        isSelected
-                          ? "text-primary-foreground/75"
-                          : "text-muted-foreground",
+                        "border-border border p-0 align-top transition-colors",
+                        isHovered
+                          ? "bg-accent/70"
+                          : isCrosshair
+                            ? hasValue
+                              ? "bg-accent/40"
+                              : "bg-muted/50"
+                            : hasValue
+                              ? "bg-secondary/40"
+                              : "bg-background",
                       ]}
+                      onmouseenter={() => {
+                        hoveredRow = rowIndex;
+                        hoveredCol = colIndex;
+                      }}
                     >
-                      {cellKey}
-                    </span>
-                    {#if hasValue}
-                      <span class="line-clamp-2 leading-tight font-medium">
-                        {cellValue}
-                      </span>
-                    {/if}
-                  </button>
-                </td>
+                      <div class="flex h-16 flex-col p-1">
+                        <span
+                          class="text-muted-foreground font-mono text-[10px] leading-none"
+                        >
+                          {cellKey}
+                        </span>
+                        <textarea
+                          aria-label={`Cell ${cellKey}`}
+                          disabled={isSaving}
+                          value={cellValue}
+                          onfocus={() => {
+                            hoveredRow = rowIndex;
+                            hoveredCol = colIndex;
+                          }}
+                          onblur={clearHover}
+                          oninput={(event) =>
+                            updateDraftCell(
+                              rowIndex,
+                              colIndex,
+                              event.currentTarget.value
+                            )}
+                          class="text-foreground focus:ring-ring mt-0.5 size-full resize-none rounded bg-transparent px-0.5 text-xs/tight focus:ring-1 focus:outline-none disabled:opacity-50"
+                        ></textarea>
+                      </div>
+                    </td>
+                  {/each}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </form>
+  {:else}
+    <div
+      class="border-border flex flex-col gap-2 border-b pb-4 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div class="min-w-0">
+        <h2 class="text-foreground min-w-0 text-2xl font-bold tracking-tight">
+          {box.name || `Box ${box.number}`}
+        </h2>
+        <span class="text-muted-foreground font-mono text-xs">
+          {box.id}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        class="border-border bg-background text-foreground hover:bg-accent inline-flex shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-md border px-3 py-1.5 text-sm font-medium transition-colors sm:self-auto"
+        onclick={startEditing}
+      >
+        <Pencil />
+        Edit Box
+      </button>
+    </div>
+
+    <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div class="border-border bg-muted/30 rounded-md border p-3">
+        <dt
+          class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+        >
+          Owner
+        </dt>
+        <dd class="text-foreground mt-1 text-sm">
+          {#if box.owner}
+            {box.owner}
+          {:else}
+            <span class="text-muted-foreground italic">None</span>
+          {/if}
+        </dd>
+      </div>
+
+      <div class="border-border bg-muted/30 rounded-md border p-3">
+        <dt
+          class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+        >
+          Categories
+        </dt>
+        <dd class="mt-1.5 flex flex-wrap gap-1.5">
+          {#if box.categories.length > 0}
+            {#each box.categories as category (category)}
+              <span
+                class="bg-secondary text-secondary-foreground rounded-full px-2.5 py-0.5 text-xs font-medium"
+              >
+                {category}
+              </span>
+            {/each}
+          {:else}
+            <span class="text-muted-foreground text-sm italic">None</span>
+          {/if}
+        </dd>
+      </div>
+
+      <div class="border-border bg-muted/30 rounded-md border p-3">
+        <dt
+          class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
+        >
+          Notes
+        </dt>
+        <dd class="text-foreground mt-1 text-sm whitespace-pre-wrap">
+          {#if box.notes.trim()}
+            {box.notes}
+          {:else}
+            <span class="text-muted-foreground italic">None</span>
+          {/if}
+        </dd>
+      </div>
+    </dl>
+
+    <div class="flex flex-col gap-2">
+      <div class="flex items-baseline justify-between gap-2">
+        <h3 class="text-foreground text-sm font-semibold">
+          Override (Whole-Box Content)
+        </h3>
+      </div>
+      <div
+        class={[
+          "rounded-md border p-3 text-sm whitespace-pre-wrap",
+          box.override.trim()
+            ? "border-border bg-muted/40 text-foreground"
+            : "border-border text-muted-foreground border-dashed italic",
+        ]}
+      >
+        {box.override.trim() ? box.override : "None"}
+      </div>
+    </div>
+
+    <div class="flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-foreground text-sm font-semibold">Grid</h3>
+        <span class="text-muted-foreground text-xs">
+          {filledCount} / 81 filled
+        </span>
+      </div>
+
+      {#if selectedCell}
+        <div
+          transition:slide={{ duration: 150, easing: cubicOut }}
+          class="border-border bg-muted/50 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
+        >
+          <div class="flex items-baseline gap-2">
+            <span class="text-foreground font-mono font-semibold">
+              {selectedCell.key}:
+            </span>
+            <span class="text-foreground whitespace-pre-wrap">
+              {#if selectedCell.value.trim()}
+                {selectedCell.value}
+              {:else}
+                <span class="text-muted-foreground italic">Empty</span>
+              {/if}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline"
+            onclick={() => selectCell(null)}
+          >
+            Clear selection
+          </button>
+        </div>
+      {/if}
+
+      <div class="overflow-x-auto">
+        <table
+          class="w-full min-w-180 table-fixed border-collapse"
+          onmouseleave={clearHover}
+        >
+          <thead>
+            <tr>
+              <th
+                class="text-muted-foreground w-9 p-1.5 text-xs font-semibold"
+                onmouseenter={clearHover}
+              >
+                <span class="sr-only">Row</span>
+              </th>
+              {#each GRID_COLS as col, colIndex (col)}
+                <th
+                  scope="col"
+                  class={[
+                    "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                    hoveredCol === colIndex
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground",
+                  ]}
+                  onmouseenter={() => {
+                    hoveredRow = null;
+                    hoveredCol = colIndex;
+                  }}
+                >
+                  {col}
+                </th>
               {/each}
             </tr>
-          {/each}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {#each GRID_ROWS as rowLetter, rowIndex (rowLetter)}
+              <tr>
+                <th
+                  scope="row"
+                  class={[
+                    "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                    hoveredRow === rowIndex
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground",
+                  ]}
+                  onmouseenter={() => {
+                    hoveredRow = rowIndex;
+                    hoveredCol = null;
+                  }}
+                >
+                  {rowLetter}
+                </th>
+                {#each GRID_COLS as col, colIndex (col)}
+                  {@const cellKey = `${rowLetter}${col}`}
+                  {@const cellValue = box.grid[rowIndex]?.[colIndex] ?? ""}
+                  {@const hasValue = cellValue.trim().length > 0}
+                  {@const isSelected = selectedCellKey === cellKey}
+                  {@const isHovered =
+                    hoveredRow === rowIndex && hoveredCol === colIndex}
+                  {@const isCrosshair =
+                    hoveredRow === rowIndex || hoveredCol === colIndex}
+                  <td class="border-border border p-0 align-top">
+                    <button
+                      type="button"
+                      title={hasValue
+                        ? `${cellKey}: ${cellValue}`
+                        : `${cellKey}: Empty`}
+                      aria-pressed={isSelected}
+                      class={[
+                        "flex h-16 w-full cursor-pointer flex-col justify-between p-1.5 text-left text-xs transition-colors",
+                        isSelected
+                          ? "bg-primary text-primary-foreground"
+                          : isHovered
+                            ? "bg-accent text-accent-foreground ring-foreground/25 ring-1 ring-inset"
+                            : isCrosshair
+                              ? hasValue
+                                ? "bg-accent/70 text-foreground"
+                                : "bg-muted/60 text-muted-foreground"
+                              : hasValue
+                                ? "bg-secondary/60 text-foreground"
+                                : "bg-background text-muted-foreground/60",
+                      ]}
+                      onmouseenter={() => {
+                        hoveredRow = rowIndex;
+                        hoveredCol = colIndex;
+                      }}
+                      onfocus={() => {
+                        hoveredRow = rowIndex;
+                        hoveredCol = colIndex;
+                      }}
+                      onblur={clearHover}
+                      onclick={() => selectCell(isSelected ? null : cellKey)}
+                    >
+                      <span
+                        class={[
+                          "font-mono text-[10px]",
+                          isSelected
+                            ? "text-primary-foreground/75"
+                            : "text-muted-foreground",
+                        ]}
+                      >
+                        {cellKey}
+                      </span>
+                      {#if hasValue}
+                        <span class="line-clamp-2 leading-tight font-medium">
+                          {cellValue}
+                        </span>
+                      {/if}
+                    </button>
+                  </td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     </div>
-  </div>
+  {/if}
 </section>

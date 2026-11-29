@@ -10,6 +10,7 @@
   import BreadcrumbNav, {
     type BreadcrumbLevel,
   } from "$components/BreadcrumbNav.svelte";
+  import EditFreezerDialog from "$components/EditFreezerDialog.svelte";
   import EntityGrid, {
     type EntityCardItem,
   } from "$components/EntityGrid.svelte";
@@ -20,9 +21,14 @@
     resolveSelectionById,
   } from "$lib/navigation.svelte";
   import { getAvailableOwners, summarizeBoxContent } from "$lib/search";
-  import { type EntityKind, getNextEntityNumber } from "$lib/types";
+  import {
+    type EntityKind,
+    type Freezer,
+    getNextEntityNumber,
+  } from "$lib/types";
 
   let isAddDialogOpen = $state(false);
+  let editingFreezer = $state<Freezer | null>(null);
 
   function formatCount(
     count: number,
@@ -201,6 +207,8 @@
     nextNumber: number;
     title: string;
     addLabel: string;
+    editLabel?: string;
+    onEdit?: () => void;
     items: EntityCardItem[];
     emptyMessage: string;
     onSelect: (id: string) => void;
@@ -220,11 +228,14 @@
           const shelfCount = database.shelves.filter(
             (s) => s.freezerId === freezer.id
           ).length;
+          const displayLabel = freezer.name || `Freezer ${freezer.number}`;
           return {
             id: freezer.id,
-            label: freezer.name || `Freezer ${freezer.number}`,
+            label: displayLabel,
             sublabel: freezer.name ? `Freezer ${freezer.number}` : undefined,
             meta: formatCount(shelfCount, "shelf", "shelves"),
+            editAriaLabel: `Edit ${displayLabel}`,
+            onEdit: () => (editingFreezer = freezer),
           };
         }),
       };
@@ -241,6 +252,8 @@
         nextNumber: getNextEntityNumber(shelvesForFreezer.map((s) => s.number)),
         title: "Shelves",
         addLabel: "Add Shelf",
+        editLabel: "Edit Freezer",
+        onEdit: () => (editingFreezer = selectedFreezer),
         emptyMessage: "No shelves in this freezer.",
         onSelect: (id) => navigateTo(id),
         items: shelvesForFreezer.map((shelf) => {
@@ -341,9 +354,10 @@
   );
 
   $effect(() => {
-    // Close the dialog when navigating to another layer.
+    // Close open dialogs when navigating to another layer.
     void page.params.id;
     isAddDialogOpen = false;
+    editingFreezer = null;
   });
 </script>
 
@@ -367,12 +381,14 @@
     <BreadcrumbNav levels={breadcrumbLevels} />
   {/if}
 
-  {#if selectedBox}
+  {#if selectedBox && database}
     {#key selectedBox.id}
       <div in:fly={{ y: 10, duration: 200, easing: cubicOut }}>
         <BoxDetails
           box={selectedBox}
           {selectedCellKey}
+          {existingOwners}
+          existingCategories={database.categories}
           onSelectCell={(nextCell) => navigateTo(selectedBox.id, nextCell)}
         />
       </div>
@@ -387,6 +403,8 @@
           onSelect={currentGrid.onSelect}
           addLabel={currentGrid.addLabel}
           onAdd={() => (isAddDialogOpen = true)}
+          editLabel={currentGrid.editLabel}
+          onEdit={currentGrid.onEdit}
         />
       </div>
     {/key}
@@ -404,6 +422,14 @@
           isAddDialogOpen = false;
           navigateTo(createdId);
         }}
+      />
+    {/if}
+
+    {#if editingFreezer}
+      <EditFreezerDialog
+        freezer={editingFreezer}
+        onClose={() => (editingFreezer = null)}
+        onSaved={() => (editingFreezer = null)}
       />
     {/if}
   {/if}

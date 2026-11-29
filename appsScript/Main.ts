@@ -3,6 +3,10 @@ import {
   type CreateEntityResponse,
   type FreezerDatabase,
   getNextEntityNumber,
+  GRID_COLS,
+  GRID_ROWS,
+  type UpdateEntityRequest,
+  type UpdateEntityResponse,
 } from "../src/lib/types.ts";
 import {
   parseDatabase,
@@ -63,6 +67,30 @@ export function createEntity(
     const { createdId, createdNumber } = writeNewEntityRow(ss, request);
     const database = getDatabase();
     return { createdId, createdNumber, database };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Updates editable fields on an existing freezer or box row in the bound
+ * spreadsheet without touching formula-generated (`ID`), key, or extra columns,
+ * then returns the refreshed database.
+ */
+export function updateEntity(
+  request: UpdateEntityRequest
+): UpdateEntityResponse {
+  if (!request || typeof request !== "object") {
+    throw new Error("Invalid updateEntity request.");
+  }
+
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30_000);
+  try {
+    const ss = getActiveSpreadsheetOrThrow();
+    applyEntityUpdate(ss, request);
+    const database = getDatabase();
+    return { database };
   } finally {
     lock.releaseLock();
   }
@@ -435,6 +463,167 @@ function normalizeCategories(categories: readonly string[]): string[] {
     result.push(cleaned);
   }
   return result;
+}
+
+function applyEntityUpdate(
+  ss: Spreadsheet,
+  request: UpdateEntityRequest
+): void {
+  switch (request.kind) {
+    case "freezer": {
+      const id = (request.id ?? "").trim();
+      if (!id) throw new Error("Freezer ID is required.");
+
+      const sheet = getSheetOrThrow(ss, "DB_Freezers");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Freezers", values, [
+        "ID",
+        "Freezer Name",
+      ]);
+      const rowIndex = findRowIndexById(values, headers, id, "Freezer");
+      writeChangedTextCells(sheet, rowIndex + 1, values[rowIndex], headers, [
+        { header: "Freezer Name", value: (request.name ?? "").trim() },
+      ]);
+      SpreadsheetApp.flush();
+      return;
+    }
+
+    case "box": {
+      const id = (request.id ?? "").trim();
+      if (!id) throw new Error("Box ID is required.");
+
+      const owner = (request.owner ?? "").trim();
+      if (!owner) {
+        throw new Error("Owner is required when saving a box.");
+      }
+
+      const normalizedGrid = validateAndNormalizeGrid(request.grid);
+      const categories = normalizeCategories(request.categories ?? []);
+      const requiredHeaders = [
+        "ID",
+        "Box Name",
+        "Owner",
+        "Categories",
+        "Notes",
+        "Override",
+      ];
+      for (const rowLetter of GRID_ROWS) {
+        for (const col of GRID_COLS) {
+          requiredHeaders.push(`${rowLetter}${col}`);
+        }
+      }
+
+      const sheet = getSheetOrThrow(ss, "DB_Boxes");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Boxes", values, requiredHeaders);
+      const rowIndex = findRowIndexById(values, headers, id, "Box");
+
+      const updates: Array<{ header: string; value: string }> = [
+        { header: "Box Name", value: (request.name ?? "").trim() },
+        { header: "Owner", value: owner },
+        { header: "Categories", value: categories.join("\n") },
+        { header: "Notes", value: (request.notes ?? "").trim() },
+        { header: "Override", value: (request.override ?? "").trim() },
+      ];
+      for (let r = 0; r < GRID_ROWS.length; r++) {
+        for (let c = 0; c < GRID_COLS.length; c++) {
+          updates.push({
+            header: `${GRID_ROWS[r]}${GRID_COLS[c]}`,
+            value: normalizedGrid[r][c],
+          });
+        }
+      }
+
+      writeChangedTextCells(
+        sheet,
+        rowIndex + 1,
+        values[rowIndex],
+        headers,
+        updates
+      );
+      SpreadsheetApp.flush();
+      return;
+    }
+
+    default: {
+      const exhaustiveCheck: never = request;
+      throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
+    }
+  }
+}
+
+function findRowIndexById(
+  values: string[][],
+  headers: Map<string, number>,
+  id: string,
+  entityLabel: string
+): number {
+  const idCol = getHeaderCol(headers, "ID");
+  // Row 1 (index 0) is headers and Row 2 (index 1) is formulas; data starts at
+  // Row 3 (index 2).
+  for (let i = 2; i < values.length; i++) {
+    if ((values[i][idCol] ?? "").trim() === id) {
+      return i;
+    }
+  }
+  throw new Error(`${entityLabel} "${id}" was not found.`);
+}
+
+function validateAndNormalizeGrid(grid: unknown): string[][] {
+  if (!Array.isArray(grid) || grid.length !== GRID_ROWS.length) {
+    throw new Error("Box grid must be a 9x9 matrix.");
+  }
+  const normalized: string[][] = [];
+  for (const row of grid) {
+    if (!Array.isArray(row) || row.length !== GRID_COLS.length) {
+      throw new Error("Box grid must be a 9x9 matrix.");
+    }
+    normalized.push(
+      row.map((cell) => (typeof cell === "string" ? cell.trim() : ""))
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Writes only changed writable text cells on `targetRow`, batching contiguous
+ * columns into single `setValues` calls while leaving formula and extra columns
+ * completely untouched.
+ */
+function writeChangedTextCells(
+  sheet: Sheet,
+  targetRow: number,
+  currentRow: string[],
+  headers: Map<string, number>,
+  updates: ReadonlyArray<{ header: string; value: string }>
+): void {
+  const changed: Array<{ colIndex: number; value: string }> = [];
+  for (const update of updates) {
+    const colIndex = getHeaderCol(headers, update.header);
+    const existing = currentRow[colIndex] ?? "";
+    if (update.value === existing) continue;
+    changed.push({ colIndex, value: update.value });
+  }
+  if (changed.length === 0) return;
+
+  changed.sort((a, b) => a.colIndex - b.colIndex);
+
+  let runStart = 0;
+  while (runStart < changed.length) {
+    let runEnd = runStart;
+    while (
+      runEnd + 1 < changed.length &&
+      changed[runEnd + 1].colIndex === changed[runEnd].colIndex + 1
+    ) {
+      runEnd += 1;
+    }
+    const run = changed.slice(runStart, runEnd + 1);
+    const startCol = run[0].colIndex + 1;
+    const range = sheet.getRange(targetRow, startCol, 1, run.length);
+    range.setNumberFormat("@");
+    range.setValues([run.map((entry) => entry.value)]);
+    runStart = runEnd + 1;
+  }
 }
 
 function readDisplayValues(ss: Spreadsheet, sheetName: SheetName): string[][] {

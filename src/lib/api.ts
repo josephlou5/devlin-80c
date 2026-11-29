@@ -2,6 +2,8 @@ import type {
   CreateEntityRequest,
   CreateEntityResponse,
   FreezerDatabase,
+  UpdateEntityRequest,
+  UpdateEntityResponse,
 } from "$lib/types";
 
 /**
@@ -54,6 +56,35 @@ export async function createEntity(
   }
 
   return callAppsScript<CreateEntityResponse>("createEntity", request);
+}
+
+/**
+ * Updates editable fields on an existing freezer or box row via
+ * `google.script.run.updateEntity(...)`. During `vite dev`, sends a `PUT` to
+ * the local in-memory dev middleware instead.
+ */
+export async function updateEntity(
+  request: UpdateEntityRequest
+): Promise<UpdateEntityResponse> {
+  if (import.meta.env.DEV) {
+    const response = await fetch("/__dev/entities", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    const payload = (await response.json()) as
+      UpdateEntityResponse | { error?: string };
+    if (!response.ok) {
+      const errorMessage =
+        "error" in payload && typeof payload.error === "string"
+          ? payload.error
+          : `Dev server returned HTTP ${response.status}.`;
+      throw new Error(errorMessage);
+    }
+    return payload as UpdateEntityResponse;
+  }
+
+  return callAppsScript<UpdateEntityResponse>("updateEntity", request);
 }
 
 function callAppsScript<T>(

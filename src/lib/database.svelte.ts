@@ -1,8 +1,14 @@
-import { createEntity as apiCreateEntity, fetchDatabase } from "$lib/api";
+import {
+  createEntity as apiCreateEntity,
+  updateEntity as apiUpdateEntity,
+  fetchDatabase,
+} from "$lib/api";
 import type {
   CreateEntityRequest,
   CreateEntityResponse,
   FreezerDatabase,
+  UpdateEntityRequest,
+  UpdateEntityResponse,
 } from "$lib/types";
 
 class DatabaseStore {
@@ -37,6 +43,14 @@ class DatabaseStore {
     request: CreateEntityRequest
   ): Promise<CreateEntityResponse> {
     const response = await apiCreateEntity(request);
+    this.data = response.database;
+    return response;
+  }
+
+  async updateEntity(
+    request: UpdateEntityRequest
+  ): Promise<UpdateEntityResponse> {
+    const response = await apiUpdateEntity(request);
     this.data = response.database;
     return response;
   }

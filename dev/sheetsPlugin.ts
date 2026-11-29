@@ -20,18 +20,32 @@ import {
   GRID_ROWS,
   type Rack,
   type Shelf,
+  type UpdateEntityRequest,
+  type UpdateEntityResponse,
 } from "../src/lib/types.ts";
 
 const DEV_DATABASE_PATH = "/__dev/database";
 const DEV_ENTITIES_PATH = "/__dev/entities";
 const GVIZ_RESPONSE_PREFIX = "google.visualization.Query.setResponse(";
 
-interface DevCreatedEntities {
+interface DevOverlay {
   freezers: Freezer[];
   shelves: Shelf[];
   racks: Rack[];
   drawers: Drawer[];
   boxes: Box[];
+  updatedFreezers: Map<string, { name: string }>;
+  updatedBoxes: Map<
+    string,
+    {
+      name: string;
+      owner: string;
+      categories: string[];
+      notes: string;
+      override: string;
+      grid: string[][];
+    }
+  >;
 }
 
 interface GvizCell {
@@ -61,12 +75,14 @@ export function devSheetsPlugin(): Plugin {
     name: "dev-sheets-gviz",
     apply: "serve",
     configureServer(server) {
-      const devCreated: DevCreatedEntities = {
+      const devOverlay: DevOverlay = {
         freezers: [],
         shelves: [],
         racks: [],
         drawers: [],
         boxes: [],
+        updatedFreezers: new Map(),
+        updatedBoxes: new Map(),
       };
 
       async function loadMergedDatabase(): Promise<FreezerDatabase> {
@@ -95,7 +111,7 @@ export function devSheetsPlugin(): Plugin {
             skipFormulaRow: false,
           }
         );
-        return mergeDevCreated(base, devCreated);
+        return mergeDevOverlay(base, devOverlay);
       }
 
       server.middlewares.use(DEV_DATABASE_PATH, async (_req, res) => {
@@ -114,7 +130,7 @@ export function devSheetsPlugin(): Plugin {
       });
 
       server.middlewares.use(DEV_ENTITIES_PATH, async (req, res) => {
-        if (req.method !== "POST") {
+        if (req.method !== "POST" && req.method !== "PUT") {
           res.statusCode = 405;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(JSON.stringify({ error: "Method not allowed." }));
@@ -122,19 +138,30 @@ export function devSheetsPlugin(): Plugin {
         }
 
         try {
-          const request = (await readJsonBody(req)) as CreateEntityRequest;
           const current = await loadMergedDatabase();
-          const { createdId, createdNumber } = applyDevCreateEntity(
-            current,
-            devCreated,
-            request
-          );
-          const database = mergeDevCreated(current, devCreated);
-          const payload: CreateEntityResponse = {
-            createdId,
-            createdNumber,
-            database,
-          };
+          if (req.method === "POST") {
+            const request = (await readJsonBody(req)) as CreateEntityRequest;
+            const { createdId, createdNumber } = applyDevCreateEntity(
+              current,
+              devOverlay,
+              request
+            );
+            const database = mergeDevOverlay(current, devOverlay);
+            const payload: CreateEntityResponse = {
+              createdId,
+              createdNumber,
+              database,
+            };
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(JSON.stringify(payload));
+            return;
+          }
+
+          const request = (await readJsonBody(req)) as UpdateEntityRequest;
+          applyDevUpdateEntity(current, devOverlay, request);
+          const database = mergeDevOverlay(current, devOverlay);
+          const payload: UpdateEntityResponse = { database };
           res.statusCode = 200;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(JSON.stringify(payload));
@@ -150,27 +177,33 @@ export function devSheetsPlugin(): Plugin {
   };
 }
 
-function mergeDevCreated(
+function mergeDevOverlay(
   base: FreezerDatabase,
-  created: DevCreatedEntities
+  overlay: DevOverlay
 ): FreezerDatabase {
-  const freezers = dedupeById([...base.freezers, ...created.freezers]).sort(
+  const freezers = dedupeById([...base.freezers, ...overlay.freezers])
+    .map((freezer) => {
+      const patch = overlay.updatedFreezers.get(freezer.id);
+      return patch ? { ...freezer, name: patch.name } : freezer;
+    })
+    .sort(compareByNumberThenId);
+  const shelves = dedupeById([...base.shelves, ...overlay.shelves]).sort(
     compareByNumberThenId
   );
-  const shelves = dedupeById([...base.shelves, ...created.shelves]).sort(
+  const racks = dedupeById([...base.racks, ...overlay.racks]).sort(
     compareByNumberThenId
   );
-  const racks = dedupeById([...base.racks, ...created.racks]).sort(
+  const drawers = dedupeById([...base.drawers, ...overlay.drawers]).sort(
     compareByNumberThenId
   );
-  const drawers = dedupeById([...base.drawers, ...created.drawers]).sort(
-    compareByNumberThenId
-  );
-  const boxes = dedupeById([...base.boxes, ...created.boxes]).sort(
-    compareByNumberThenId
-  );
+  const boxes = dedupeById([...base.boxes, ...overlay.boxes])
+    .map((box) => {
+      const patch = overlay.updatedBoxes.get(box.id);
+      return patch ? { ...box, ...patch } : box;
+    })
+    .sort(compareByNumberThenId);
   const categories = Array.from(
-    new Set([...base.categories, ...boxes.flatMap((box) => box.categories)])
+    new Set(boxes.flatMap((box) => box.categories))
   ).sort((a, b) => a.localeCompare(b));
 
   return {
@@ -186,7 +219,7 @@ function mergeDevCreated(
 
 function applyDevCreateEntity(
   current: FreezerDatabase,
-  created: DevCreatedEntities,
+  created: DevOverlay,
   request: CreateEntityRequest
 ): { createdId: string; createdNumber: number } {
   switch (request.kind) {
@@ -278,6 +311,66 @@ function applyDevCreateEntity(
         grid: GRID_ROWS.map(() => GRID_COLS.map(() => "")),
       });
       return { createdId, createdNumber: nextNumber };
+    }
+
+    default: {
+      const exhaustiveCheck: never = request;
+      throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
+    }
+  }
+}
+
+function applyDevUpdateEntity(
+  current: FreezerDatabase,
+  overlay: DevOverlay,
+  request: UpdateEntityRequest
+): void {
+  switch (request.kind) {
+    case "freezer": {
+      const id = (request.id ?? "").trim();
+      if (!current.freezers.some((f) => f.id === id)) {
+        throw new Error(`Freezer "${id}" was not found.`);
+      }
+      overlay.updatedFreezers.set(id, { name: (request.name ?? "").trim() });
+      return;
+    }
+
+    case "box": {
+      const id = (request.id ?? "").trim();
+      if (!current.boxes.some((b) => b.id === id)) {
+        throw new Error(`Box "${id}" was not found.`);
+      }
+      const owner = (request.owner ?? "").trim();
+      if (!owner) {
+        throw new Error("Owner is required when saving a box.");
+      }
+      if (
+        !Array.isArray(request.grid) ||
+        request.grid.length !== GRID_ROWS.length ||
+        request.grid.some(
+          (row) => !Array.isArray(row) || row.length !== GRID_COLS.length
+        )
+      ) {
+        throw new Error("Box grid must be a 9x9 matrix.");
+      }
+      const categories = Array.from(
+        new Set(
+          (request.categories ?? [])
+            .map((entry) => entry.replace(/[\r\n]+/g, " ").trim())
+            .filter(Boolean)
+        )
+      );
+      overlay.updatedBoxes.set(id, {
+        name: (request.name ?? "").trim(),
+        owner,
+        categories,
+        notes: (request.notes ?? "").trim(),
+        override: (request.override ?? "").trim(),
+        grid: request.grid.map((row) =>
+          row.map((cell) => (typeof cell === "string" ? cell.trim() : ""))
+        ),
+      });
+      return;
     }
 
     default: {

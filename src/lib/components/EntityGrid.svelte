@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Plus } from "@lucide/svelte";
+  import { ChevronRight, Pencil, Plus } from "@lucide/svelte";
 
   export interface EntityCardItem {
     id: string;
@@ -7,6 +7,8 @@
     sublabel?: string;
     meta?: string;
     tags?: string[];
+    editAriaLabel?: string;
+    onEdit?: () => void;
   }
 
   interface Props {
@@ -16,14 +18,24 @@
     onSelect: (id: string) => void;
     addLabel?: string;
     onAdd?: () => void;
+    editLabel?: string;
+    onEdit?: () => void;
   }
 
-  const { title, items, emptyMessage, onSelect, addLabel, onAdd }: Props =
-    $props();
+  const {
+    title,
+    items,
+    emptyMessage,
+    onSelect,
+    addLabel,
+    onAdd,
+    editLabel,
+    onEdit,
+  }: Props = $props();
 </script>
 
 <section class="flex flex-col gap-3" aria-label={title}>
-  <div class="flex items-center justify-between gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex items-center gap-2">
       <h2 class="text-foreground text-lg font-semibold tracking-tight">
         {title}
@@ -35,16 +47,29 @@
       </span>
     </div>
 
-    {#if addLabel && onAdd}
-      <button
-        type="button"
-        class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
-        onclick={onAdd}
-      >
-        <Plus />
-        {addLabel}
-      </button>
-    {/if}
+    <div class="flex flex-wrap items-center gap-2">
+      {#if editLabel && onEdit}
+        <button
+          type="button"
+          class="border-border bg-card text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors"
+          onclick={onEdit}
+        >
+          <Pencil />
+          {editLabel}
+        </button>
+      {/if}
+
+      {#if addLabel && onAdd}
+        <button
+          type="button"
+          class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+          onclick={onAdd}
+        >
+          <Plus />
+          {addLabel}
+        </button>
+      {/if}
+    </div>
   </div>
 
   {#if items.length === 0}
@@ -58,10 +83,13 @@
       class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
     >
       {#each items as item (item.id)}
-        <li>
+        <li class="relative">
           <button
             type="button"
-            class="group border-border bg-card text-card-foreground hover:border-foreground/30 hover:bg-accent/50 flex size-full cursor-pointer flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
+            class={[
+              "group border-border bg-card text-card-foreground hover:border-foreground/30 hover:bg-accent/50 flex size-full cursor-pointer flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm",
+              item.onEdit && "pr-11",
+            ]}
             onclick={() => onSelect(item.id)}
           >
             <div class="min-w-0">
@@ -96,6 +124,18 @@
               />
             </div>
           </button>
+
+          {#if item.onEdit}
+            <button
+              type="button"
+              aria-label={item.editAriaLabel ?? `Edit ${item.label}`}
+              title={item.editAriaLabel ?? `Edit ${item.label}`}
+              class="text-muted-foreground hover:bg-accent hover:text-foreground absolute top-2.5 right-2.5 cursor-pointer rounded-md p-1.5 text-sm transition-colors"
+              onclick={item.onEdit}
+            >
+              <Pencil />
+            </button>
+          {/if}
         </li>
       {/each}
     </ul>

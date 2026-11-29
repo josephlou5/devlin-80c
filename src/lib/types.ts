@@ -82,6 +82,27 @@ export interface CreateEntityResponse {
   database: FreezerDatabase;
 }
 
+export type UpdateEntityRequest =
+  | {
+      kind: "freezer";
+      id: string;
+      name: string;
+    }
+  | {
+      kind: "box";
+      id: string;
+      name: string;
+      owner: string;
+      categories: string[];
+      notes: string;
+      override: string;
+      grid: string[][];
+    };
+
+export interface UpdateEntityResponse {
+  database: FreezerDatabase;
+}
+
 /**
  * Computes the next sequential positive integer number (`max + 1`, or `1` when
  * empty) for a new entity within its parent.
