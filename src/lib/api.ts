@@ -20,7 +20,9 @@ export async function fetchDatabase(): Promise<FreezerDatabase> {
     return payload as FreezerDatabase;
   }
 
-  if (!google?.script?.run) {
+  // Use `typeof` because bare `google?.script` throws a `ReferenceError`
+  // outside Apps Script where `google` is undeclared.
+  if (typeof google === "undefined" || !google.script?.run) {
     throw new Error(
       "google.script.run is unavailable. Open this app via Google Apps Script."
     );

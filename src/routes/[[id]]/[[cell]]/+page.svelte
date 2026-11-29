@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import BoxDetails from "$components/BoxDetails.svelte";
   import BreadcrumbNav, {
     type BreadcrumbLevel,
@@ -7,7 +10,11 @@
     type EntityCardItem,
   } from "$components/EntityGrid.svelte";
   import { db } from "$lib/database.svelte";
-  import { browseState } from "$lib/navigation.svelte";
+  import {
+    makeBrowseParams,
+    navState,
+    resolveSelectionById,
+  } from "$lib/navigation.svelte";
   import { summarizeBoxContent } from "$lib/search";
 
   function formatCount(
@@ -18,46 +25,51 @@
     return `${count} ${count === 1 ? singular : plural}`;
   }
 
+  function navigateTo(id?: string | null, cell?: string | null) {
+    void goto(resolve("/[[id]]/[[cell]]", makeBrowseParams(id, cell)));
+  }
+
   const database = $derived(db.data);
 
+  const selection = $derived(
+    database
+      ? resolveSelectionById(database, page.params.id, page.params.cell)
+      : null
+  );
+
+  const selectedFreezer = $derived(selection?.freezer ?? null);
+  const selectedShelf = $derived(selection?.shelf ?? null);
+  const selectedRack = $derived(selection?.rack ?? null);
+  const selectedDrawer = $derived(selection?.drawer ?? null);
+  const selectedBox = $derived(selection?.box ?? null);
+  const selectedCellKey = $derived(selection?.cellKey ?? null);
+
+  $effect(() => {
+    navState.rememberBrowseParams(page.params.id, page.params.cell);
+  });
+
   const shelvesForFreezer = $derived(
-    database && browseState.freezerId
-      ? database.shelves.filter((s) => s.freezerId === browseState.freezerId)
+    database && selectedFreezer
+      ? database.shelves.filter((s) => s.freezerId === selectedFreezer.id)
       : []
   );
 
   const racksForShelf = $derived(
-    database && browseState.shelfId
-      ? database.racks.filter((r) => r.shelfId === browseState.shelfId)
+    database && selectedShelf
+      ? database.racks.filter((r) => r.shelfId === selectedShelf.id)
       : []
   );
 
   const drawersForRack = $derived(
-    database && browseState.rackId
-      ? database.drawers.filter((d) => d.rackId === browseState.rackId)
+    database && selectedRack
+      ? database.drawers.filter((d) => d.rackId === selectedRack.id)
       : []
   );
 
   const boxesForDrawer = $derived(
-    database && browseState.drawerId
-      ? database.boxes.filter((b) => b.drawerId === browseState.drawerId)
+    database && selectedDrawer
+      ? database.boxes.filter((b) => b.drawerId === selectedDrawer.id)
       : []
-  );
-
-  const selectedFreezer = $derived(
-    database?.freezers.find((f) => f.id === browseState.freezerId) ?? null
-  );
-  const selectedShelf = $derived(
-    shelvesForFreezer.find((s) => s.id === browseState.shelfId) ?? null
-  );
-  const selectedRack = $derived(
-    racksForShelf.find((r) => r.id === browseState.rackId) ?? null
-  );
-  const selectedDrawer = $derived(
-    drawersForRack.find((d) => d.id === browseState.drawerId) ?? null
-  );
-  const selectedBox = $derived(
-    boxesForDrawer.find((b) => b.id === browseState.boxId) ?? null
   );
 
   const breadcrumbLevels = $derived.by<BreadcrumbLevel[]>(() => {
@@ -82,12 +94,12 @@
             sublabel: freezer.name ? `Freezer ${freezer.number}` : undefined,
           };
         }),
-        onSelect: (id) => browseState.selectFreezer(id),
-        onSelectAll: () => browseState.reset(),
+        onSelect: (id) => navigateTo(id),
+        onSelectAll: () => navigateTo(null),
       });
     }
 
-    if (selectedShelf) {
+    if (selectedShelf && selectedFreezer) {
       levels.push({
         key: "shelf",
         label: `Shelf ${selectedShelf.number}`,
@@ -103,12 +115,12 @@
             label: `Shelf ${shelf.number} (${count})`,
           };
         }),
-        onSelect: (id) => browseState.selectShelf(id),
-        onSelectAll: () => browseState.clearShelf(),
+        onSelect: (id) => navigateTo(id),
+        onSelectAll: () => navigateTo(selectedFreezer.id),
       });
     }
 
-    if (selectedRack) {
+    if (selectedRack && selectedShelf) {
       levels.push({
         key: "rack",
         label: `Rack ${selectedRack.number}`,
@@ -124,12 +136,12 @@
             label: `Rack ${rack.number} (${count})`,
           };
         }),
-        onSelect: (id) => browseState.selectRack(id),
-        onSelectAll: () => browseState.clearRack(),
+        onSelect: (id) => navigateTo(id),
+        onSelectAll: () => navigateTo(selectedShelf.id),
       });
     }
 
-    if (selectedDrawer) {
+    if (selectedDrawer && selectedRack) {
       levels.push({
         key: "drawer",
         label: `Drawer ${selectedDrawer.number}`,
@@ -145,12 +157,12 @@
             label: `Drawer ${drawer.number} (${count})`,
           };
         }),
-        onSelect: (id) => browseState.selectDrawer(id),
-        onSelectAll: () => browseState.clearDrawer(),
+        onSelect: (id) => navigateTo(id),
+        onSelectAll: () => navigateTo(selectedRack.id),
       });
     }
 
-    if (selectedBox) {
+    if (selectedBox && selectedDrawer) {
       levels.push({
         key: "box",
         label: selectedBox.name || `Box ${selectedBox.number}`,
@@ -167,8 +179,8 @@
                 .join(" · ") || undefined,
           };
         }),
-        onSelect: (id) => browseState.selectBox(id),
-        onSelectAll: () => browseState.clearBox(),
+        onSelect: (id) => navigateTo(id),
+        onSelectAll: () => navigateTo(selectedDrawer.id),
       });
     }
 
@@ -181,13 +193,13 @@
     emptyMessage: string;
     onSelect: (id: string) => void;
   } | null>(() => {
-    if (!database || selectedBox) return null;
+    if (!database || selectedBox || selection?.notFound) return null;
 
     if (!selectedFreezer) {
       return {
         title: "Freezers",
         emptyMessage: "No freezers found in this spreadsheet.",
-        onSelect: (id) => browseState.selectFreezer(id),
+        onSelect: (id) => navigateTo(id),
         items: database.freezers.map((freezer) => {
           const shelfCount = database.shelves.filter(
             (s) => s.freezerId === freezer.id
@@ -206,7 +218,7 @@
       return {
         title: "Shelves",
         emptyMessage: "No shelves in this freezer.",
-        onSelect: (id) => browseState.selectShelf(id),
+        onSelect: (id) => navigateTo(id),
         items: shelvesForFreezer.map((shelf) => {
           const rackCount = database.racks.filter(
             (r) => r.shelfId === shelf.id
@@ -224,7 +236,7 @@
       return {
         title: "Racks",
         emptyMessage: "No racks on this shelf.",
-        onSelect: (id) => browseState.selectRack(id),
+        onSelect: (id) => navigateTo(id),
         items: racksForShelf.map((rack) => {
           const drawerCount = database.drawers.filter(
             (d) => d.rackId === rack.id
@@ -242,7 +254,7 @@
       return {
         title: "Drawers",
         emptyMessage: "No drawers in this rack.",
-        onSelect: (id) => browseState.selectDrawer(id),
+        onSelect: (id) => navigateTo(id),
         items: drawersForRack.map((drawer) => {
           const boxCount = database.boxes.filter(
             (b) => b.drawerId === drawer.id
@@ -259,7 +271,7 @@
     return {
       title: "Boxes",
       emptyMessage: "No boxes in this drawer.",
-      onSelect: (id) => browseState.selectBox(id),
+      onSelect: (id) => navigateTo(id),
       items: boxesForDrawer.map((box) => ({
         id: box.id,
         label: box.name || `Box ${box.number}`,
@@ -277,17 +289,38 @@
   });
 </script>
 
-{#if breadcrumbLevels.length > 0}
-  <BreadcrumbNav levels={breadcrumbLevels} />
-{/if}
+{#if selection?.notFound}
+  <div
+    class="border-border bg-card flex flex-col items-center gap-3 rounded-lg border p-10 text-center"
+  >
+    <p class="text-foreground text-sm font-medium">
+      Could not find "{page.params.id}" in this spreadsheet.
+    </p>
+    <button
+      type="button"
+      class="border-border bg-background text-foreground hover:bg-accent cursor-pointer rounded-md border px-3 py-1.5 text-sm font-medium transition-colors"
+      onclick={() => navigateTo(null)}
+    >
+      View all freezers
+    </button>
+  </div>
+{:else}
+  {#if breadcrumbLevels.length > 0}
+    <BreadcrumbNav levels={breadcrumbLevels} />
+  {/if}
 
-{#if selectedBox}
-  <BoxDetails box={selectedBox} bind:selectedCellKey={browseState.cellKey} />
-{:else if currentGrid}
-  <EntityGrid
-    title={currentGrid.title}
-    items={currentGrid.items}
-    emptyMessage={currentGrid.emptyMessage}
-    onSelect={currentGrid.onSelect}
-  />
+  {#if selectedBox}
+    <BoxDetails
+      box={selectedBox}
+      {selectedCellKey}
+      onSelectCell={(nextCell) => navigateTo(selectedBox.id, nextCell)}
+    />
+  {:else if currentGrid}
+    <EntityGrid
+      title={currentGrid.title}
+      items={currentGrid.items}
+      emptyMessage={currentGrid.emptyMessage}
+      onSelect={currentGrid.onSelect}
+    />
+  {/if}
 {/if}

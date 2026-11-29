@@ -1,5 +1,4 @@
 import { fetchDatabase } from "$lib/api";
-import { browseState } from "$lib/navigation.svelte";
 import type { FreezerDatabase } from "$lib/types";
 
 class DatabaseStore {
@@ -13,9 +12,7 @@ class DatabaseStore {
     this.isLoading = true;
     this.errorMessage = null;
     try {
-      const next = await fetchDatabase();
-      this.data = next;
-      browseState.reconcile(next);
+      this.data = await fetchDatabase();
     } catch (error) {
       this.errorMessage =
         error instanceof Error

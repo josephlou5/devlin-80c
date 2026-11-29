@@ -1,123 +1,196 @@
-import type { FreezerDatabase } from "$lib/types";
+import { goto } from "$app/navigation";
+import type {
+  Box,
+  Drawer,
+  Freezer,
+  FreezerDatabase,
+  Rack,
+  Shelf,
+} from "$lib/types";
 
-class BrowseState {
-  freezerId = $state<string | null>(null);
-  shelfId = $state<string | null>(null);
-  rackId = $state<string | null>(null);
-  drawerId = $state<string | null>(null);
-  boxId = $state<string | null>(null);
-  cellKey = $state<string | null>(null);
+const CELL_KEY_PATTERN = /^[A-I][1-9]$/;
 
-  reset(): void {
-    this.freezerId = null;
-    this.clearShelf();
-  }
+export interface BrowseRouteParams {
+  id?: string;
+  cell?: string;
+}
 
-  clearShelf(): void {
-    this.shelfId = null;
-    this.clearRack();
-  }
+export interface ResolvedSelection {
+  freezer: Freezer | null;
+  shelf: Shelf | null;
+  rack: Rack | null;
+  drawer: Drawer | null;
+  box: Box | null;
+  cellKey: string | null;
+  notFound: boolean;
+}
 
-  clearRack(): void {
-    this.rackId = null;
-    this.clearDrawer();
-  }
+class NavigationState {
+  lastBrowseParams = $state<BrowseRouteParams>({});
+  private suppressNextAppsScriptPush = false;
+  private lastAppsScriptHash: string | null = null;
+  private initializedAppsScriptSync = false;
 
-  clearDrawer(): void {
-    this.drawerId = null;
-    this.clearBox();
-  }
-
-  clearBox(): void {
-    this.boxId = null;
-    this.cellKey = null;
-  }
-
-  selectFreezer(id: string): void {
-    this.freezerId = id;
-    this.clearShelf();
-  }
-
-  selectShelf(id: string): void {
-    this.shelfId = id;
-    this.clearRack();
-  }
-
-  selectRack(id: string): void {
-    this.rackId = id;
-    this.clearDrawer();
-  }
-
-  selectDrawer(id: string): void {
-    this.drawerId = id;
-    this.clearBox();
-  }
-
-  selectBox(id: string, cellKey: string | null = null): void {
-    this.boxId = id;
-    this.cellKey = cellKey;
+  rememberBrowseParams(id?: string, cell?: string): void {
+    this.lastBrowseParams = makeBrowseParams(id, cell);
   }
 
   /**
-   * Resolves a box's full ancestry (`drawer -> rack -> shelf -> freezer`) and
-   * updates the browse selection so the Browse view opens directly on that box.
+   * Initializes bidirectional hash sync with Apps Script's outer `/exec` URL
+   * via `google.script.url` and `google.script.history`. No-op during local
+   * dev, where SvelteKit's hash router talks directly to `window.location`.
    */
-  openBox(
-    database: FreezerDatabase,
-    boxId: string,
-    cellKey: string | null = null
-  ): boolean {
-    const box = database.boxes.find((b) => b.id === boxId);
-    if (!box) return false;
-    const drawer = database.drawers.find((d) => d.id === box.drawerId);
-    const rack = drawer
-      ? database.racks.find((r) => r.id === drawer.rackId)
-      : undefined;
-    const shelf = rack
-      ? database.shelves.find((s) => s.id === rack.shelfId)
-      : undefined;
-    const freezer = shelf
-      ? database.freezers.find((f) => f.id === shelf.freezerId)
-      : undefined;
-    if (!drawer || !rack || !shelf || !freezer) return false;
+  initAppsScriptHistorySync(): void {
+    if (this.initializedAppsScriptSync || !hasAppsScriptHistory()) return;
+    this.initializedAppsScriptSync = true;
 
-    this.freezerId = freezer.id;
-    this.shelfId = shelf.id;
-    this.rackId = rack.id;
-    this.drawerId = drawer.id;
-    this.boxId = box.id;
-    this.cellKey = cellKey;
-    return true;
+    google.script.url.getLocation((location) => {
+      const normalized = normalizeHashPath(location.hash);
+      this.lastAppsScriptHash = toAppsScriptHash(normalized);
+      if (normalized !== "/") {
+        this.navigateFromAppsScriptHost(normalized);
+      }
+    });
+
+    google.script.history.setChangeHandler((event) => {
+      const normalized = normalizeHashPath(event.location.hash);
+      this.lastAppsScriptHash = toAppsScriptHash(normalized);
+      this.navigateFromAppsScriptHost(normalized);
+    });
   }
 
   /**
-   * Drops any selected IDs that no longer exist after refreshing the sheet.
+   * Mirrors SvelteKit client navigations into Apps Script's outer `/exec` URL
+   * so browser Back/Forward and shareable links work inside `HtmlService`.
    */
-  reconcile(database: FreezerDatabase): void {
-    if (
-      this.freezerId &&
-      !database.freezers.some((f) => f.id === this.freezerId)
-    ) {
-      this.reset();
-    } else if (
-      this.shelfId &&
-      !database.shelves.some((s) => s.id === this.shelfId)
-    ) {
-      this.clearShelf();
-    } else if (
-      this.rackId &&
-      !database.racks.some((r) => r.id === this.rackId)
-    ) {
-      this.clearRack();
-    } else if (
-      this.drawerId &&
-      !database.drawers.some((d) => d.id === this.drawerId)
-    ) {
-      this.clearDrawer();
-    } else if (this.boxId && !database.boxes.some((b) => b.id === this.boxId)) {
-      this.clearBox();
+  syncRouteToAppsScript(
+    urlHash: string,
+    options: { replace?: boolean } = {}
+  ): void {
+    if (!hasAppsScriptHistory()) return;
+    if (this.suppressNextAppsScriptPush) {
+      this.suppressNextAppsScriptPush = false;
+      return;
     }
+
+    const nextHash = toAppsScriptHash(normalizeHashPath(urlHash));
+    if (nextHash === this.lastAppsScriptHash) return;
+    this.lastAppsScriptHash = nextHash;
+
+    if (options.replace) {
+      google.script.history.replace(null, undefined, nextHash);
+    } else {
+      google.script.history.push(null, undefined, nextHash);
+    }
+  }
+
+  private navigateFromAppsScriptHost(hashPath: string): void {
+    this.suppressNextAppsScriptPush = true;
+    // `hashPath` is a normalized hash route path from `google.script.url` /
+    // `google.script.history` (such as `/F1-S1` or `/search`).
+    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    void goto(`#${hashPath}`, { replaceState: true });
   }
 }
 
-export const browseState = new BrowseState();
+export const navState = new NavigationState();
+
+export function makeBrowseParams(
+  id?: string | null,
+  cell?: string | null
+): BrowseRouteParams {
+  if (!id) return {};
+  if (cell) return { id, cell: cell.toUpperCase() };
+  return { id };
+}
+
+export function resolveSelectionById(
+  database: FreezerDatabase,
+  id: string | undefined,
+  rawCell: string | undefined
+): ResolvedSelection {
+  const empty: ResolvedSelection = {
+    freezer: null,
+    shelf: null,
+    rack: null,
+    drawer: null,
+    box: null,
+    cellKey: null,
+    notFound: false,
+  };
+  if (!id) return empty;
+
+  const box = database.boxes.find((b) => b.id === id) ?? null;
+  if (box) {
+    const drawer = database.drawers.find((d) => d.id === box.drawerId) ?? null;
+    const rack = drawer
+      ? (database.racks.find((r) => r.id === drawer.rackId) ?? null)
+      : null;
+    const shelf = rack
+      ? (database.shelves.find((s) => s.id === rack.shelfId) ?? null)
+      : null;
+    const freezer = shelf
+      ? (database.freezers.find((f) => f.id === shelf.freezerId) ?? null)
+      : null;
+    const normalizedCell = rawCell ? rawCell.toUpperCase() : null;
+    const cellKey =
+      normalizedCell && CELL_KEY_PATTERN.test(normalizedCell)
+        ? normalizedCell
+        : null;
+    return { freezer, shelf, rack, drawer, box, cellKey, notFound: false };
+  }
+
+  const drawer = database.drawers.find((d) => d.id === id) ?? null;
+  if (drawer) {
+    const rack = database.racks.find((r) => r.id === drawer.rackId) ?? null;
+    const shelf = rack
+      ? (database.shelves.find((s) => s.id === rack.shelfId) ?? null)
+      : null;
+    const freezer = shelf
+      ? (database.freezers.find((f) => f.id === shelf.freezerId) ?? null)
+      : null;
+    return { ...empty, freezer, shelf, rack, drawer };
+  }
+
+  const rack = database.racks.find((r) => r.id === id) ?? null;
+  if (rack) {
+    const shelf = database.shelves.find((s) => s.id === rack.shelfId) ?? null;
+    const freezer = shelf
+      ? (database.freezers.find((f) => f.id === shelf.freezerId) ?? null)
+      : null;
+    return { ...empty, freezer, shelf, rack };
+  }
+
+  const shelf = database.shelves.find((s) => s.id === id) ?? null;
+  if (shelf) {
+    const freezer =
+      database.freezers.find((f) => f.id === shelf.freezerId) ?? null;
+    return { ...empty, freezer, shelf };
+  }
+
+  const freezer = database.freezers.find((f) => f.id === id) ?? null;
+  if (freezer) {
+    return { ...empty, freezer };
+  }
+
+  return { ...empty, notFound: true };
+}
+
+function hasAppsScriptHistory(): boolean {
+  // Use `typeof` because bare `google?.script` throws a `ReferenceError`
+  // outside Apps Script where `google` is undeclared.
+  return (
+    typeof google !== "undefined" &&
+    Boolean(google.script?.url && google.script?.history)
+  );
+}
+
+function normalizeHashPath(rawHash: string): string {
+  const trimmed = rawHash.replace(/^#/, "").trim();
+  if (!trimmed || trimmed === "/") return "/";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function toAppsScriptHash(hashPath: string): string {
+  return hashPath === "/" ? "" : hashPath;
+}

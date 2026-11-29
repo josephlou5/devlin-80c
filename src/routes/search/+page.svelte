@@ -7,7 +7,7 @@
     type FilterOption,
   } from "$components/FilterDropdown.svelte";
   import { db } from "$lib/database.svelte";
-  import { browseState } from "$lib/navigation.svelte";
+  import { makeBrowseParams } from "$lib/navigation.svelte";
   import {
     buildIndexedBoxes,
     getAvailableOwners,
@@ -90,10 +90,7 @@
   }
 
   function openBoxResult(boxId: string, cellKey: string | null = null) {
-    if (!database) return;
-    if (browseState.openBox(database, boxId, cellKey)) {
-      void goto(resolve("/"));
-    }
+    void goto(resolve("/[[id]]/[[cell]]", makeBrowseParams(boxId, cellKey)));
   }
 </script>
 

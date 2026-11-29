@@ -4,9 +4,11 @@
   import { CircleAlert, FolderTree, RefreshCw, Search } from "@lucide/svelte";
   import { onMount } from "svelte";
 
+  import { afterNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { db } from "$lib/database.svelte";
+  import { navState } from "$lib/navigation.svelte";
 
   const { children } = $props();
 
@@ -14,6 +16,13 @@
 
   onMount(() => {
     db.ensureLoaded();
+    navState.initAppsScriptHistorySync();
+  });
+
+  afterNavigate((navigation) => {
+    navState.syncRouteToAppsScript(navigation.to?.url.hash ?? "", {
+      replace: navigation.type === "enter",
+    });
   });
 </script>
 
@@ -43,7 +52,7 @@
           class="border-border bg-muted/40 inline-flex rounded-md border p-0.5"
         >
           <a
-            href={resolve("/")}
+            href={resolve("/[[id]]/[[cell]]", navState.lastBrowseParams)}
             aria-current={!isSearchRoute ? "page" : undefined}
             class={[
               "inline-flex items-center gap-1.5 rounded px-3 py-1 text-sm font-medium transition-colors",
