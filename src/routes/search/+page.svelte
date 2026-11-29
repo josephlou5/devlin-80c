@@ -13,6 +13,7 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import CategoryChip from "$components/CategoryChip.svelte";
   import FilterDropdown, {
     type FilterOption,
   } from "$components/FilterDropdown.svelte";
@@ -89,6 +90,10 @@
     }
     return items;
   });
+
+  const sortedCategories = $derived(
+    [...(database?.categories ?? [])].sort((a, b) => a.localeCompare(b))
+  );
 
   const isSearching = $derived(query.trim() !== appliedQuery.trim());
 
@@ -287,21 +292,12 @@
             </button>
           </div>
           <div class="flex flex-wrap gap-1.5">
-            {#each database.categories as category (category)}
-              {@const isActive = selectedCategories.includes(category)}
-              <button
-                type="button"
-                aria-pressed={isActive}
-                class={[
-                  "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
-                  isActive
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-secondary/50 text-secondary-foreground hover:bg-accent",
-                ]}
-                onclick={() => toggleCategory(category)}
-              >
-                {category}
-              </button>
+            {#each sortedCategories as category (category)}
+              <CategoryChip
+                label={category}
+                selected={selectedCategories.includes(category)}
+                onToggle={() => toggleCategory(category)}
+              />
             {/each}
           </div>
         </div>

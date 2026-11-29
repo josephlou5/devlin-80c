@@ -152,10 +152,14 @@ export function parseDatabase(
     if (!id) continue;
 
     const rawCategories = getCell(row, boxesTable.headerIndex, "Categories");
-    const boxCategories = rawCategories
-      .split("\n")
-      .map((entry) => entry.trim())
-      .filter((x) => !!x);
+    const boxCategories = Array.from(
+      new Set(
+        rawCategories
+          .split("\n")
+          .map((entry) => entry.trim())
+          .filter((x) => !!x)
+      )
+    ).sort((a, b) => a.localeCompare(b));
     for (const category of boxCategories) {
       categoriesSet.add(category);
     }

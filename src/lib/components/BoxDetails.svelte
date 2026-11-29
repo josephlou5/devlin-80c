@@ -10,8 +10,11 @@
   import { cubicOut } from "svelte/easing";
   import { slide } from "svelte/transition";
 
+  import { resolve } from "$app/paths";
+  import CategoryChip from "$components/CategoryChip.svelte";
   import ComboboxInput from "$components/ComboboxInput.svelte";
   import { db } from "$lib/database.svelte";
+  import { serializeSearchQuery } from "$lib/search";
   import { type Box, GRID_COLS, GRID_ROWS } from "$lib/types";
   import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
@@ -71,10 +74,24 @@
     clearFocusHover();
   }
 
+  const sortedBoxCategories = $derived(
+    [...box.categories].sort((a, b) => a.localeCompare(b))
+  );
+
+  function buildCategorySearchHref(category: string): string {
+    const queryString = serializeSearchQuery({
+      query: "",
+      freezerId: "",
+      owners: [],
+      categories: [category],
+    });
+    return `${resolve("/search")}${queryString}`;
+  }
+
   function startEditing() {
     draftName = box.name;
     draftOwner = box.owner;
-    draftCategories = [...box.categories];
+    draftCategories = [...sortedBoxCategories];
     customCategories = [];
     newCategoryInput = "";
     draftNotes = box.notes;
@@ -94,8 +111,8 @@
     if (draftOverride.trim() !== box.override.trim()) return true;
     if (newCategoryInput.trim().length > 0) return true;
     if (
-      draftCategories.length !== box.categories.length ||
-      draftCategories.some((cat, idx) => cat !== box.categories[idx])
+      draftCategories.length !== sortedBoxCategories.length ||
+      draftCategories.some((cat, idx) => cat !== sortedBoxCategories[idx])
     ) {
       return true;
     }
@@ -138,14 +155,16 @@
         combined.push(category);
       }
     }
-    return combined;
+    return combined.sort((a, b) => a.localeCompare(b));
   });
 
   function toggleCategory(category: string) {
     if (draftCategories.includes(category)) {
       draftCategories = draftCategories.filter((c) => c !== category);
     } else {
-      draftCategories = [...draftCategories, category];
+      draftCategories = [...draftCategories, category].sort((a, b) =>
+        a.localeCompare(b)
+      );
     }
   }
 
@@ -156,7 +175,9 @@
       customCategories = [...customCategories, cleaned];
     }
     if (!draftCategories.includes(cleaned)) {
-      draftCategories = [...draftCategories, cleaned];
+      draftCategories = [...draftCategories, cleaned].sort((a, b) =>
+        a.localeCompare(b)
+      );
     }
     newCategoryInput = "";
   }
@@ -335,21 +356,13 @@
           {#if availableCategories.length > 0}
             <div class="flex flex-wrap gap-1.5">
               {#each availableCategories as category (category)}
-                {@const isSelected = draftCategories.includes(category)}
-                <button
-                  type="button"
-                  aria-pressed={isSelected}
+                <CategoryChip
+                  label={category}
+                  selected={draftCategories.includes(category)}
                   disabled={isSaving}
-                  class={[
-                    "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                    isSelected
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-background text-secondary-foreground hover:bg-accent",
-                  ]}
-                  onclick={() => toggleCategory(category)}
-                >
-                  {category}
-                </button>
+                  variant="muted"
+                  onToggle={() => toggleCategory(category)}
+                />
               {/each}
             </div>
           {/if}
@@ -580,14 +593,19 @@
           Categories
         </dt>
         <dd class="mt-1.5 flex flex-wrap gap-1.5">
-          {#if box.categories.length > 0}
-            {#each box.categories as category (category)}
-              <span
-                class="bg-secondary text-secondary-foreground rounded-full px-2.5 py-0.5 text-xs font-medium"
+          {#if sortedBoxCategories.length > 0}
+            <!-- Target URL combines `resolve("/search")` with query params. -->
+            <!-- eslint-disable svelte/no-navigation-without-resolve -->
+            {#each sortedBoxCategories as category (category)}
+              <a
+                href={buildCategorySearchHref(category)}
+                title={`Search boxes in "${category}"`}
+                class="border-border/60 bg-secondary text-secondary-foreground hover:border-primary/45 hover:bg-accent hover:text-accent-foreground inline-flex cursor-pointer items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors"
               >
                 {category}
-              </span>
+              </a>
             {/each}
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
           {:else}
             <span class="text-muted-foreground text-sm italic">None</span>
           {/if}

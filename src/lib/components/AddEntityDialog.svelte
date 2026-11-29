@@ -9,6 +9,7 @@
   import { cubicOut } from "svelte/easing";
   import { fade, scale, slide } from "svelte/transition";
 
+  import CategoryChip from "$components/CategoryChip.svelte";
   import ComboboxInput from "$components/ComboboxInput.svelte";
   import { db } from "$lib/database.svelte";
   import type { CreateEntityRequest, EntityKind } from "$lib/types";
@@ -67,14 +68,16 @@
         combined.push(category);
       }
     }
-    return combined;
+    return combined.sort((a, b) => a.localeCompare(b));
   });
 
   function toggleCategory(category: string) {
     if (selectedCategories.includes(category)) {
       selectedCategories = selectedCategories.filter((c) => c !== category);
     } else {
-      selectedCategories = [...selectedCategories, category];
+      selectedCategories = [...selectedCategories, category].sort((a, b) =>
+        a.localeCompare(b)
+      );
     }
   }
 
@@ -85,7 +88,9 @@
       customCategories = [...customCategories, cleaned];
     }
     if (!selectedCategories.includes(cleaned)) {
-      selectedCategories = [...selectedCategories, cleaned];
+      selectedCategories = [...selectedCategories, cleaned].sort((a, b) =>
+        a.localeCompare(b)
+      );
     }
     newCategoryInput = "";
   }
@@ -273,7 +278,8 @@
           class="border-input bg-muted text-muted-foreground w-full cursor-not-allowed rounded-md border px-3 py-2 text-sm font-medium"
         />
         <p class="text-muted-foreground text-xs">
-          Auto-populated as {label.singular} {nextNumber} based on existing
+          Auto-populated as {label.singular}
+          {nextNumber} based on existing
           {label.plural}.
         </p>
       </div>
@@ -325,21 +331,12 @@
           {#if availableCategories.length > 0}
             <div class="flex flex-wrap gap-1.5">
               {#each availableCategories as category (category)}
-                {@const isSelected = selectedCategories.includes(category)}
-                <button
-                  type="button"
-                  aria-pressed={isSelected}
+                <CategoryChip
+                  label={category}
+                  selected={selectedCategories.includes(category)}
                   disabled={isSubmitting}
-                  class={[
-                    "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                    isSelected
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-secondary/50 text-secondary-foreground hover:bg-accent",
-                  ]}
-                  onclick={() => toggleCategory(category)}
-                >
-                  {category}
-                </button>
+                  onToggle={() => toggleCategory(category)}
+                />
               {/each}
             </div>
           {/if}

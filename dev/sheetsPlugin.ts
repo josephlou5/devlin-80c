@@ -307,7 +307,7 @@ function applyDevCreateEntity(
             .map((entry) => entry.replace(/[\r\n]+/g, " ").trim())
             .filter(Boolean)
         )
-      );
+      ).sort((a, b) => a.localeCompare(b));
       created.boxes.push({
         id: createdId,
         drawerId,
@@ -368,7 +368,7 @@ function applyDevUpdateEntity(
             .map((entry) => entry.replace(/[\r\n]+/g, " ").trim())
             .filter(Boolean)
         )
-      );
+      ).sort((a, b) => a.localeCompare(b));
       overlay.updatedBoxes.set(id, {
         name: (request.name ?? "").trim(),
         owner,

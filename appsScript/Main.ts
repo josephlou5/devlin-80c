@@ -503,6 +503,7 @@ function normalizeCategories(categories: readonly string[]): string[] {
     seen.add(cleaned);
     result.push(cleaned);
   }
+  result.sort((a, b) => a.localeCompare(b));
   return result;
 }
 
