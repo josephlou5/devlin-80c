@@ -6,6 +6,8 @@
     Plus,
     X,
   } from "@lucide/svelte";
+  import { cubicOut } from "svelte/easing";
+  import { fade, scale, slide } from "svelte/transition";
 
   import ComboboxInput from "$components/ComboboxInput.svelte";
   import { db } from "$lib/database.svelte";
@@ -158,6 +160,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div
+  transition:fade={{ duration: 150 }}
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
   role="presentation"
   onclick={(event) => {
@@ -167,6 +170,12 @@
   }}
 >
   <div
+    transition:scale={{
+      duration: 160,
+      start: 0.96,
+      opacity: 0,
+      easing: cubicOut,
+    }}
     role="dialog"
     aria-modal="true"
     aria-labelledby="add-entity-dialog-title"
@@ -210,6 +219,7 @@
     <form class="flex flex-col gap-4 p-5" onsubmit={handleSubmit}>
       {#if errorMessage}
         <div
+          transition:slide={{ duration: 150, easing: cubicOut }}
           role="alert"
           class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-2 rounded-md border p-3 text-sm"
         >

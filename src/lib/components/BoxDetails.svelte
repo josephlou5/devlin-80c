@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { cubicOut } from "svelte/easing";
+  import { slide } from "svelte/transition";
+
   import { type Box, GRID_COLS, GRID_ROWS } from "$lib/types";
 
   interface Props {
@@ -152,6 +155,7 @@
 
     {#if selectedCell}
       <div
+        transition:slide={{ duration: 150, easing: cubicOut }}
         class="border-border bg-muted/50 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
       >
         <div class="flex items-baseline gap-2">

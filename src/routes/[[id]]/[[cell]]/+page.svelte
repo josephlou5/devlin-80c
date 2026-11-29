@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { cubicOut } from "svelte/easing";
+  import { fly } from "svelte/transition";
+
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -365,20 +368,28 @@
   {/if}
 
   {#if selectedBox}
-    <BoxDetails
-      box={selectedBox}
-      {selectedCellKey}
-      onSelectCell={(nextCell) => navigateTo(selectedBox.id, nextCell)}
-    />
+    {#key selectedBox.id}
+      <div in:fly={{ y: 10, duration: 200, easing: cubicOut }}>
+        <BoxDetails
+          box={selectedBox}
+          {selectedCellKey}
+          onSelectCell={(nextCell) => navigateTo(selectedBox.id, nextCell)}
+        />
+      </div>
+    {/key}
   {:else if currentGrid}
-    <EntityGrid
-      title={currentGrid.title}
-      items={currentGrid.items}
-      emptyMessage={currentGrid.emptyMessage}
-      onSelect={currentGrid.onSelect}
-      addLabel={currentGrid.addLabel}
-      onAdd={() => (isAddDialogOpen = true)}
-    />
+    {#key `${currentGrid.kind}:${currentGrid.parentId ?? ""}`}
+      <div in:fly={{ y: 8, duration: 180, easing: cubicOut }}>
+        <EntityGrid
+          title={currentGrid.title}
+          items={currentGrid.items}
+          emptyMessage={currentGrid.emptyMessage}
+          onSelect={currentGrid.onSelect}
+          addLabel={currentGrid.addLabel}
+          onAdd={() => (isAddDialogOpen = true)}
+        />
+      </div>
+    {/key}
 
     {#if isAddDialogOpen && database}
       <AddEntityDialog

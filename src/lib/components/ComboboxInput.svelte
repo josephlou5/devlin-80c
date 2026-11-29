@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Check } from "@lucide/svelte";
+  import { cubicOut } from "svelte/easing";
+  import { fly } from "svelte/transition";
 
   interface Props {
     id: string;
@@ -137,6 +139,7 @@
 
   {#if showDropdown}
     <div
+      transition:fly={{ y: -6, duration: 130, easing: cubicOut }}
       id={listboxId}
       role="listbox"
       class="border-border bg-popover text-popover-foreground absolute top-full left-0 z-20 mt-1.5 max-h-48 w-full overflow-y-auto rounded-lg border p-1 shadow-md"

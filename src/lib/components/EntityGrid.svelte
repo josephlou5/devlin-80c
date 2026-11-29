@@ -61,7 +61,7 @@
         <li>
           <button
             type="button"
-            class="border-border bg-card text-card-foreground hover:border-foreground/30 hover:bg-accent/50 flex size-full cursor-pointer flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-colors"
+            class="group border-border bg-card text-card-foreground hover:border-foreground/30 hover:bg-accent/50 flex size-full cursor-pointer flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
             onclick={() => onSelect(item.id)}
           >
             <div class="min-w-0">
@@ -91,7 +91,9 @@
               class="text-muted-foreground flex items-center justify-between text-xs"
             >
               <span>{item.meta ?? ""}</span>
-              <ChevronRight class="shrink-0" />
+              <ChevronRight
+                class="shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
+              />
             </div>
           </button>
         </li>

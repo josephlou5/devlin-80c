@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Check, ChevronDown } from "@lucide/svelte";
+  import { cubicOut } from "svelte/easing";
+  import { fly } from "svelte/transition";
 
   export interface FilterOption {
     value: string;
@@ -103,6 +105,7 @@
 
   {#if isOpen}
     <div
+      transition:fly={{ y: -6, duration: 140, easing: cubicOut }}
       role="menu"
       class="border-border bg-popover text-popover-foreground absolute top-full left-0 z-20 mt-1.5 max-h-72 w-full min-w-52 overflow-y-auto rounded-lg border p-1 shadow-md"
     >
