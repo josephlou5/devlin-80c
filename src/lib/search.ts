@@ -38,6 +38,52 @@ export interface SearchResult {
   matchedCells: MatchedGridCell[];
 }
 
+export function parseSearchFiltersFromHash(rawHash: string): SearchFilters {
+  const withoutLeadingHash = rawHash.replace(/^#/, "");
+  const queryIndex = withoutLeadingHash.indexOf("?");
+  if (queryIndex === -1) {
+    return { query: "", freezerId: "", owners: [], categories: [] };
+  }
+
+  const rawQuery = withoutLeadingHash.slice(queryIndex + 1).split("#", 1)[0];
+  const params = new URLSearchParams(rawQuery);
+
+  return {
+    query: params.get("q") ?? "",
+    freezerId: params.get("freezer") ?? "",
+    owners: dedupeNonEmpty(
+      params.getAll("owner").map((owner) => owner || UNASSIGNED_OWNER)
+    ),
+    categories: dedupeNonEmpty(params.getAll("category")),
+  };
+}
+
+export function serializeSearchQuery(filters: SearchFilters): string {
+  const params = new URLSearchParams();
+  const trimmedQuery = filters.query.trim();
+  if (trimmedQuery) params.set("q", trimmedQuery);
+  if (filters.freezerId) params.set("freezer", filters.freezerId);
+  for (const owner of dedupeNonEmpty(filters.owners)) {
+    params.append("owner", owner === UNASSIGNED_OWNER ? "" : owner);
+  }
+  for (const category of dedupeNonEmpty(filters.categories)) {
+    params.append("category", category);
+  }
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
+function dedupeNonEmpty(values: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    result.push(value);
+  }
+  return result;
+}
+
 export function countFilledGridCells(box: Box): number {
   return box.grid.reduce(
     (total, row) => total + row.filter((cell) => cell.trim().length > 0).length,

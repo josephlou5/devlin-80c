@@ -64,8 +64,9 @@
             <FolderTree />
             Browse
           </a>
+          <!-- eslint-disable svelte/no-navigation-without-resolve -->
           <a
-            href={resolve("/search")}
+            href={`${resolve("/search")}${navState.lastSearchQuery}`}
             aria-current={isSearchRoute ? "page" : undefined}
             class={[
               "inline-flex items-center gap-1.5 rounded px-3 py-1 text-sm font-medium transition-colors",
@@ -77,6 +78,7 @@
             <Search />
             Search
           </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
         </nav>
 
         <button

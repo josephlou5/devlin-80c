@@ -1,27 +1,47 @@
 <script lang="ts">
   import { ChevronRight, Search, ToggleRight, User, X } from "@lucide/svelte";
 
-  import { goto } from "$app/navigation";
+  import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import FilterDropdown, {
     type FilterOption,
   } from "$components/FilterDropdown.svelte";
   import { db } from "$lib/database.svelte";
-  import { makeBrowseParams } from "$lib/navigation.svelte";
+  import { makeBrowseParams, navState } from "$lib/navigation.svelte";
   import {
     buildIndexedBoxes,
     getAvailableOwners,
+    parseSearchFiltersFromHash,
     searchBoxes,
+    serializeSearchQuery,
     summarizeBoxContent,
     UNASSIGNED_OWNER,
   } from "$lib/search";
 
   const MAX_MATCHED_CELLS_SHOWN = 6;
 
-  let query = $state("");
-  let selectedFreezerId = $state("");
-  let selectedOwners = $state<string[]>([]);
-  let selectedCategories = $state<string[]>([]);
+  const initialFilters = parseSearchFiltersFromHash(page.url.hash);
+  let query = $state(initialFilters.query);
+  let selectedFreezerId = $state(initialFilters.freezerId);
+  let selectedOwners = $state<string[]>(initialFilters.owners);
+  let selectedCategories = $state<string[]>(initialFilters.categories);
+  let inFlightSelfSyncs = 0;
+
+  navState.rememberSearchQuery(serializeSearchQuery(initialFilters));
+
+  afterNavigate((navigation) => {
+    if (navigation.type === "goto" && inFlightSelfSyncs > 0) return;
+
+    const filters = parseSearchFiltersFromHash(
+      navigation.to?.url.hash ?? page.url.hash
+    );
+    query = filters.query;
+    selectedFreezerId = filters.freezerId;
+    selectedOwners = filters.owners;
+    selectedCategories = filters.categories;
+    navState.rememberSearchQuery(serializeSearchQuery(filters));
+  });
 
   const database = $derived(db.data);
 
@@ -65,21 +85,47 @@
       : []
   );
 
+  function syncUrlFromState() {
+    const queryString = serializeSearchQuery({
+      query,
+      freezerId: selectedFreezerId,
+      owners: selectedOwners,
+      categories: selectedCategories,
+    });
+    navState.rememberSearchQuery(queryString);
+
+    const targetHash = `${resolve("/search")}${queryString}`;
+    if (page.url.hash === targetHash) return;
+
+    inFlightSelfSyncs += 1;
+    navState.markNextAppsScriptSyncReplace();
+    // `targetHash` combines `resolve("/search")` with serialized query params.
+    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    void goto(targetHash, {
+      replaceState: true,
+      keepFocus: true,
+      noScroll: true,
+    }).finally(() => {
+      inFlightSelfSyncs -= 1;
+    });
+  }
+
   function toggleCategory(category: string) {
     if (selectedCategories.includes(category)) {
       selectedCategories = selectedCategories.filter((c) => c !== category);
     } else {
       selectedCategories = [...selectedCategories, category];
     }
+    syncUrlFromState();
   }
 
   function toggleAllCategories() {
     if (!database) return;
-    if (selectedCategories.length === database.categories.length) {
-      selectedCategories = [];
-    } else {
-      selectedCategories = [...database.categories];
-    }
+    const allSelected = database.categories.every((category) =>
+      selectedCategories.includes(category)
+    );
+    selectedCategories = allSelected ? [] : [...database.categories];
+    syncUrlFromState();
   }
 
   function clearFilters() {
@@ -87,6 +133,7 @@
     selectedFreezerId = "";
     selectedOwners = [];
     selectedCategories = [];
+    syncUrlFromState();
   }
 
   function openBoxResult(boxId: string, cellKey: string | null = null) {
@@ -111,7 +158,11 @@
           type="search"
           aria-label="Search boxes"
           placeholder="Search..."
-          bind:value={query}
+          value={query}
+          oninput={(event) => {
+            query = event.currentTarget.value;
+            syncUrlFromState();
+          }}
           class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full rounded-md border px-9 py-2 text-sm focus:ring-2 focus:outline-none"
         />
         {#if query}
@@ -119,7 +170,10 @@
             type="button"
             aria-label="Clear search query"
             class="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer p-0.5"
-            onclick={() => (query = "")}
+            onclick={() => {
+              query = "";
+              syncUrlFromState();
+            }}
           >
             <X />
           </button>
@@ -132,7 +186,10 @@
           allLabel="All freezers"
           options={freezerFilterOptions}
           selected={selectedFreezerId ? [selectedFreezerId] : []}
-          onChange={(next) => (selectedFreezerId = next[0] ?? "")}
+          onChange={(next) => {
+            selectedFreezerId = next[0] ?? "";
+            syncUrlFromState();
+          }}
         />
 
         <FilterDropdown
@@ -141,7 +198,10 @@
           options={ownerFilterOptions}
           selected={selectedOwners}
           multiple
-          onChange={(next) => (selectedOwners = next)}
+          onChange={(next) => {
+            selectedOwners = next;
+            syncUrlFromState();
+          }}
         />
       </div>
 

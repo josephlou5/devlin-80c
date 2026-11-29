@@ -27,12 +27,26 @@ export interface ResolvedSelection {
 
 class NavigationState {
   lastBrowseParams = $state<BrowseRouteParams>({});
+  lastSearchQuery = $state("");
   private suppressNextAppsScriptPush = false;
+  private replaceNextAppsScriptSync = false;
   private lastAppsScriptHash: string | null = null;
   private initializedAppsScriptSync = false;
 
   rememberBrowseParams(id?: string, cell?: string): void {
     this.lastBrowseParams = makeBrowseParams(id, cell);
+  }
+
+  rememberSearchQuery(queryString: string): void {
+    this.lastSearchQuery = queryString;
+  }
+
+  /**
+   * Marks the next Apps Script history sync (triggered by `afterNavigate`) as a
+   * replacement instead of pushing a new outer history entry.
+   */
+  markNextAppsScriptSyncReplace(): void {
+    this.replaceNextAppsScriptSync = true;
   }
 
   /**
@@ -67,6 +81,10 @@ class NavigationState {
     urlHash: string,
     options: { replace?: boolean } = {}
   ): void {
+    const shouldReplace = Boolean(
+      options.replace || this.replaceNextAppsScriptSync
+    );
+    this.replaceNextAppsScriptSync = false;
     if (!hasAppsScriptHistory()) return;
     if (this.suppressNextAppsScriptPush) {
       this.suppressNextAppsScriptPush = false;
@@ -77,7 +95,7 @@ class NavigationState {
     if (nextHash === this.lastAppsScriptHash) return;
     this.lastAppsScriptHash = nextHash;
 
-    if (options.replace) {
+    if (shouldReplace) {
       google.script.history.replace(null, undefined, nextHash);
     } else {
       google.script.history.push(null, undefined, nextHash);
