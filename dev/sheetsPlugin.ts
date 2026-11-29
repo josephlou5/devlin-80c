@@ -26,7 +26,9 @@ import {
 
 const DEV_DATABASE_PATH = "/__dev/database";
 const DEV_ENTITIES_PATH = "/__dev/entities";
+const DEV_FALLBACK_TITLE = "Devlin Lab -80ºC Freezers (dev)";
 const GVIZ_RESPONSE_PREFIX = "google.visualization.Query.setResponse(";
+const MAX_HEAD_SCAN_BYTES = 65_536;
 
 interface DevOverlay {
   freezers: Freezer[];
@@ -95,21 +97,22 @@ export function devSheetsPlugin(): Plugin {
           );
         }
 
-        const entries = await Promise.all(
-          SHEET_NAMES.map(
+        const [spreadsheetName, ...entries] = await Promise.all([
+          fetchSpreadsheetName(spreadsheetId),
+          ...SHEET_NAMES.map(
             async (sheetName): Promise<[SheetName, string[][]]> => [
               sheetName,
               await fetchSheetValues(spreadsheetId, sheetName),
             ]
-          )
-        );
+          ),
+        ]);
         const sheetValues = Object.fromEntries(entries) as SheetValues;
         const spreadsheetUrl =
           "https://docs.google.com/spreadsheets/d/" +
           encodeURIComponent(spreadsheetId) +
           "/edit";
         const base = parseDatabase(
-          `Local dev (${spreadsheetId})`,
+          spreadsheetName,
           spreadsheetUrl,
           sheetValues,
           {
@@ -409,6 +412,90 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
   const raw = Buffer.concat(chunks).toString("utf8");
   return JSON.parse(raw) as unknown;
+}
+
+async function fetchSpreadsheetName(spreadsheetId: string): Promise<string> {
+  try {
+    const url =
+      "https://docs.google.com/spreadsheets/d/" +
+      encodeURIComponent(spreadsheetId) +
+      "/htmlview";
+    const response = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) return DEV_FALLBACK_TITLE;
+
+    const headHtml = await readHtmlHead(response);
+    const ogMatch =
+      headHtml.match(
+        /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']*)["']/i
+      ) ??
+      headHtml.match(
+        /<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:title["']/i
+      );
+    if (ogMatch?.[1]) {
+      const decoded = decodeHtmlEntities(ogMatch[1]).trim();
+      if (decoded) return decoded;
+    }
+
+    const titleMatch = headHtml.match(/<title>([\s\S]*?)<\/title>/i);
+    if (titleMatch?.[1]) {
+      const cleaned = decodeHtmlEntities(titleMatch[1])
+        .replace(/\s*-\s*Google\s+(Sheets|Drive)\s*$/i, "")
+        .trim();
+      if (cleaned) return cleaned;
+    }
+  } catch {
+    // Fall back to the default dev title if the title fetch fails or times out.
+  }
+  return DEV_FALLBACK_TITLE;
+}
+
+async function readHtmlHead(response: Response): Promise<string> {
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let html = "";
+  let totalBytes = 0;
+  try {
+    while (totalBytes < MAX_HEAD_SCAN_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      html += decoder.decode(value, { stream: true });
+      if (/<\/head>/i.test(html)) break;
+    }
+    html += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return html;
+}
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(
+    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
+    (entity, code: string) => {
+      switch (code.toLowerCase()) {
+        case "amp":
+          return "&";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        default: {
+          const isHex = code.startsWith("#x") || code.startsWith("#X");
+          const num = Number.parseInt(
+            code.slice(isHex ? 2 : 1),
+            isHex ? 16 : 10
+          );
+          return Number.isFinite(num) ? String.fromCodePoint(num) : entity;
+        }
+      }
+    }
+  );
 }
 
 async function fetchSheetValues(

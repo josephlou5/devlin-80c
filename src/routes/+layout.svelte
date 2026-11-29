@@ -14,9 +14,16 @@
   import { theme } from "$lib/theme.svelte";
   import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
+  const DEFAULT_HEADER_TITLE = import.meta.env.DEV
+    ? "Devlin Lab -80ºC Freezers (dev)"
+    : "Devlin Lab -80ºC Freezers";
+
   const { children } = $props();
 
   const isSearchRoute = $derived(page.route.id === "/search");
+  const headerTitle = $derived(
+    db.data?.spreadsheetName.trim() || DEFAULT_HEADER_TITLE
+  );
 
   onMount(() => {
     db.ensureLoaded();
@@ -65,23 +72,19 @@
     <header
       class="border-border flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-center sm:justify-between"
     >
-      <div>
+      <div class="flex min-w-0 items-center gap-2.5">
         <h1 class="text-foreground text-3xl font-bold tracking-tight">
-          Devlin Lab -80ºC Freezers
+          {headerTitle}
         </h1>
-        {#if db.data?.spreadsheetName}
-          <p
-            class="text-muted-foreground mt-1 flex items-center gap-1.5 text-sm"
-          >
-            {db.data.spreadsheetName}
-            {#if db.isLoading}
-              <RefreshCw class="animate-spin" aria-label="Refreshing..." />
-            {/if}
-          </p>
+        {#if db.data && db.isLoading}
+          <RefreshCw
+            class="text-muted-foreground shrink-0 animate-spin text-lg"
+            aria-label="Refreshing..."
+          />
         {/if}
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex shrink-0 flex-wrap items-center gap-2">
         <nav
           aria-label="Primary"
           class="border-border bg-muted/40 inline-flex rounded-md border p-0.5"
