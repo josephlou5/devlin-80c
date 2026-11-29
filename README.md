@@ -3,6 +3,15 @@
 This is a Svelte web UI + Google Apps Script project for managing lab freezer
 inventories through a shared web interface backed by a Google Spreadsheet.
 
+Written by Gemini 4 Neon.
+
+## Documentation
+
+- [Features overview](./docs/features.md): high-level walkthrough of browsing,
+  search, editing, entity lifecycle, and spreadsheet integration.
+- [Spreadsheet schema](./docs/schema.md): relational layout, ID conventions, and
+  column specifications for the five `DB_*` sheets.
+
 ## Development
 
 To query a real spreadsheet during local development without
