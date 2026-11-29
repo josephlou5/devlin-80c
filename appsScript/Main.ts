@@ -26,7 +26,6 @@ const DARK_MODE_PROPERTY_KEY = "isDarkMode";
 interface CellWrite {
   header: string;
   value: string | number;
-  plainText?: boolean;
 }
 
 /**
@@ -218,11 +217,7 @@ function writeNewEntityRow(
         };
       }
       const writes: CellWrite[] = [
-        {
-          header: "Freezer Name",
-          value: (request.name ?? "").trim(),
-          plainText: true,
-        },
+        { header: "Freezer Name", value: (request.name ?? "").trim() },
         { header: "Freezer Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
@@ -264,7 +259,7 @@ function writeNewEntityRow(
         };
       }
       const writes: CellWrite[] = [
-        { header: "Freezer ID", value: freezerId, plainText: true },
+        { header: "Freezer ID", value: freezerId },
         { header: "Shelf Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
@@ -306,7 +301,7 @@ function writeNewEntityRow(
         };
       }
       const writes: CellWrite[] = [
-        { header: "Shelf ID", value: shelfId, plainText: true },
+        { header: "Shelf ID", value: shelfId },
         { header: "Rack Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
@@ -348,7 +343,7 @@ function writeNewEntityRow(
         };
       }
       const writes: CellWrite[] = [
-        { header: "Rack ID", value: rackId, plainText: true },
+        { header: "Rack ID", value: rackId },
         { header: "Drawer Number", value: requestedNumber },
       ];
       const createdId = appendEntityRow(
@@ -401,29 +396,13 @@ function writeNewEntityRow(
         };
       }
       const writes: CellWrite[] = [
-        { header: "Drawer ID", value: drawerId, plainText: true },
+        { header: "Drawer ID", value: drawerId },
         { header: "Box Number", value: requestedNumber },
-        {
-          header: "Box Name",
-          value: (request.name ?? "").trim(),
-          plainText: true,
-        },
-        { header: "Owner", value: owner, plainText: true },
-        {
-          header: "Categories",
-          value: categories.join("\n"),
-          plainText: true,
-        },
-        {
-          header: "Notes",
-          value: (request.notes ?? "").trim(),
-          plainText: true,
-        },
-        {
-          header: "Override",
-          value: (request.override ?? "").trim(),
-          plainText: true,
-        },
+        { header: "Box Name", value: (request.name ?? "").trim() },
+        { header: "Owner", value: owner },
+        { header: "Categories", value: categories.join("\n") },
+        { header: "Notes", value: (request.notes ?? "").trim() },
+        { header: "Override", value: (request.override ?? "").trim() },
       ];
       const createdId = appendEntityRow(
         sheet,
@@ -582,11 +561,7 @@ function appendEntityRow(
   for (const write of writes) {
     if (write.value === "") continue;
     const col = getHeaderCol(headers, write.header);
-    const cell = sheet.getRange(targetRow, col + 1);
-    if (write.plainText) {
-      cell.setNumberFormat("@");
-    }
-    cell.setValue(write.value);
+    sheet.getRange(targetRow, col + 1).setValue(write.value);
   }
 
   SpreadsheetApp.flush();
@@ -818,7 +793,6 @@ function writeChangedTextCells(
     const run = changed.slice(runStart, runEnd + 1);
     const startCol = run[0].colIndex + 1;
     const range = sheet.getRange(targetRow, startCol, 1, run.length);
-    range.setNumberFormat("@");
     range.setValues([run.map((entry) => entry.value)]);
     runStart = runEnd + 1;
   }
