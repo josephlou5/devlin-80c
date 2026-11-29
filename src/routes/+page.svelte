@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { X } from "@lucide/svelte";
+  import { onMount } from "svelte";
+
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
@@ -63,7 +64,7 @@
 <div
   class={[
     "flex flex-col gap-3",
-    "xl:flex-row xl:items-center xl:justify-between mb-5",
+    "mb-5 xl:flex-row xl:items-center xl:justify-between",
   ]}
 >
   <div class="text-5xl font-bold">Devlin Lab -80ºC Freezers</div>
@@ -78,7 +79,7 @@
       <input
         id="spreadsheet-id"
         class={[
-          "border-2 rounded-sm px-2 py-0.5 font-mono w-full",
+          "w-full rounded-sm border-2 px-2 py-0.5 font-mono",
           // If there's a valid and it's invalid, make the border red.
           !spreadsheetId || isSpreadsheetIdValid || "border-red-300",
           // Give padding to the clear button when it's shown.

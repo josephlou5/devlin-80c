@@ -11,7 +11,8 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p appsScript/tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "format": "prettier --write .",
-    "lint": "prettier --check . && eslint ."
+    "lint": "prettier --check . && eslint .",
+    "lint:fix": "eslint --fix ."
   },
   "devDependencies": {
     "@eslint/compat": "^2.1.1",
@@ -21,12 +22,12 @@
     "@sveltejs/kit": "^2.70.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@tailwindcss/vite": "^4.3.3",
-    "@trivago/prettier-plugin-sort-imports": "^6.0.2",
     "@types/google-apps-script": "^2.0.18",
     "@types/google.script.client-side": "^0.1.5",
     "@types/node": "^26.6.2",
     "eslint": "^10.11.0",
     "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-perfectionist": "^5.14.0",
     "eslint-plugin-prettier": "^5.5.6",
     "eslint-plugin-svelte": "^3.23.0",
     "globals": "^17.12.0",

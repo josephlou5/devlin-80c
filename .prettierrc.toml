@@ -33,12 +33,7 @@ singleAttributePerLine = false
 plugins = [
   "prettier-plugin-svelte",
   "prettier-plugin-tailwindcss",
-  "@trivago/prettier-plugin-sort-imports"
 ]
-
-# https://github.com/trivago/prettier-plugin-sort-imports
-importOrder = ["<THIRD_PARTY_MODULES>", "^@", "^\\$", "^[./]"]
-importOrderSortSpecifiers = true
 
 [[overrides]]
 files = "*.svelte"

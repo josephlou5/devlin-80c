@@ -5,7 +5,7 @@
 </script>
 
 <main class="p-6">
-  <div class="flex flex-col mx-auto" style="max-width: 1250px;">
+  <div class="mx-auto flex flex-col" style="max-width: 1250px;">
     {@render children()}
   </div>
 </main>
