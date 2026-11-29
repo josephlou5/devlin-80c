@@ -8,6 +8,13 @@
   const { box }: Props = $props();
 
   let selectedCellKey = $state<string | null>(null);
+  let hoveredRow = $state<number | null>(null);
+  let hoveredCol = $state<number | null>(null);
+
+  function clearHover() {
+    hoveredRow = null;
+    hoveredCol = null;
+  }
 
   const filledCount = $derived(
     box.grid.reduce(
@@ -36,6 +43,7 @@
     // Reset cell inspection whenever a different box is selected.
     void box.id;
     selectedCellKey = null;
+    clearHover();
   });
 </script>
 
@@ -160,16 +168,31 @@
     {/if}
 
     <div class="overflow-x-auto">
-      <table class="w-full min-w-180 table-fixed border-collapse">
+      <table
+        class="w-full min-w-180 table-fixed border-collapse"
+        onmouseleave={clearHover}
+      >
         <thead>
           <tr>
-            <th class="text-muted-foreground w-9 p-1.5 text-xs font-semibold">
+            <th
+              class="text-muted-foreground w-9 p-1.5 text-xs font-semibold"
+              onmouseenter={clearHover}
+            >
               <span class="sr-only">Row</span>
             </th>
-            {#each GRID_COLS as col (col)}
+            {#each GRID_COLS as col, colIndex (col)}
               <th
                 scope="col"
-                class="text-muted-foreground p-1.5 text-center font-mono text-xs font-semibold"
+                class={[
+                  "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                  hoveredCol === colIndex
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground",
+                ]}
+                onmouseenter={() => {
+                  hoveredRow = null;
+                  hoveredCol = colIndex;
+                }}
               >
                 {col}
               </th>
@@ -181,7 +204,16 @@
             <tr>
               <th
                 scope="row"
-                class="text-muted-foreground p-1.5 text-center font-mono text-xs font-semibold"
+                class={[
+                  "rounded p-1.5 text-center font-mono text-xs font-semibold transition-colors",
+                  hoveredRow === rowIndex
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground",
+                ]}
+                onmouseenter={() => {
+                  hoveredRow = rowIndex;
+                  hoveredCol = null;
+                }}
               >
                 {rowLetter}
               </th>
@@ -190,6 +222,10 @@
                 {@const cellValue = box.grid[rowIndex]?.[colIndex] ?? ""}
                 {@const hasValue = cellValue.trim().length > 0}
                 {@const isSelected = selectedCellKey === cellKey}
+                {@const isHovered =
+                  hoveredRow === rowIndex && hoveredCol === colIndex}
+                {@const isCrosshair =
+                  hoveredRow === rowIndex || hoveredCol === colIndex}
                 <td class="border-border border p-0 align-top">
                   <button
                     type="button"
@@ -201,10 +237,25 @@
                       "flex h-16 w-full cursor-pointer flex-col justify-between p-1.5 text-left text-xs transition-colors",
                       isSelected
                         ? "bg-primary text-primary-foreground"
-                        : hasValue
-                          ? "bg-secondary/60 text-foreground hover:bg-accent"
-                          : "bg-background text-muted-foreground/60 hover:bg-muted/40",
+                        : isHovered
+                          ? "bg-accent text-accent-foreground ring-foreground/25 ring-1 ring-inset"
+                          : isCrosshair
+                            ? hasValue
+                              ? "bg-accent/70 text-foreground"
+                              : "bg-muted/60 text-muted-foreground"
+                            : hasValue
+                              ? "bg-secondary/60 text-foreground"
+                              : "bg-background text-muted-foreground/60",
                     ]}
+                    onmouseenter={() => {
+                      hoveredRow = rowIndex;
+                      hoveredCol = colIndex;
+                    }}
+                    onfocus={() => {
+                      hoveredRow = rowIndex;
+                      hoveredCol = colIndex;
+                    }}
+                    onblur={clearHover}
                     onclick={() =>
                       (selectedCellKey = isSelected ? null : cellKey)}
                   >
