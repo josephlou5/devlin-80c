@@ -363,9 +363,6 @@ function writeNewEntityRow(
       const requestedNumber = validateRequestedNumber(request.number, "Box");
 
       const owner = (request.owner ?? "").trim();
-      if (!owner) {
-        throw new Error("Owner is required when creating a box.");
-      }
 
       const categories = normalizeCategories(request.categories ?? []);
       const sheet = getSheetOrThrow(ss, "DB_Boxes");
@@ -621,9 +618,6 @@ function applyEntityUpdate(
       if (!id) throw new Error("Box ID is required.");
 
       const owner = (request.owner ?? "").trim();
-      if (!owner) {
-        throw new Error("Owner is required when saving a box.");
-      }
 
       const normalizedGrid = validateAndNormalizeGrid(request.grid);
       const categories = normalizeCategories(request.categories ?? []);

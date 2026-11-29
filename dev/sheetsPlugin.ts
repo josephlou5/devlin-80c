@@ -404,9 +404,6 @@ function applyDevCreateEntity(
       }
       const requestedNumber = validateDevRequestedNumber(request.number, "Box");
       const owner = (request.owner ?? "").trim();
-      if (!owner) {
-        throw new Error("Owner is required when creating a box.");
-      }
       if (
         current.boxes.some(
           (b) => b.drawerId === drawerId && b.number === requestedNumber
@@ -471,9 +468,6 @@ function applyDevUpdateEntity(
         throw new Error(`Box "${id}" was not found.`);
       }
       const owner = (request.owner ?? "").trim();
-      if (!owner) {
-        throw new Error("Owner is required when saving a box.");
-      }
       if (
         !Array.isArray(request.grid) ||
         request.grid.length !== GRID_ROWS.length ||

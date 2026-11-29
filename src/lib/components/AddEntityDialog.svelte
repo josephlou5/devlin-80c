@@ -145,16 +145,12 @@
         return { kind: "drawer", rackId: parentId, number: parsedNumber };
       case "box": {
         if (!parentId) throw new Error("Missing parent drawer ID.");
-        const trimmedOwner = owner.trim();
-        if (!trimmedOwner) {
-          throw new Error("Owner is required when creating a box.");
-        }
         return {
           kind: "box",
           drawerId: parentId,
           number: parsedNumber,
           name: name.trim() || undefined,
-          owner: trimmedOwner,
+          owner: owner.trim() || undefined,
           categories: selectedCategories,
           notes: notes.trim() || undefined,
           override: override.trim() || undefined,
@@ -382,14 +378,13 @@
             for="add-entity-owner"
             class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
           >
-            Owner <span class="text-destructive">*</span>
+            Owner
           </label>
           <ComboboxInput
             id="add-entity-owner"
             value={owner}
             options={existingOwners}
-            placeholder="Enter owner name"
-            required
+            placeholder="Optional owner name"
             disabled={isSubmitting}
             onChange={(next) => (owner = next)}
           />

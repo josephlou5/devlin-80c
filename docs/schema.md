@@ -79,15 +79,14 @@ parent's `ID` and its own number, prefixed with the entity's first letter:
 | `Drawer ID`  | string           | No        | Yes              | Foreign key to `DB_Drawers.ID`                                         |
 | `Box Number` | positive integer | No        | Yes              | Unique within its drawer                                               |
 | `Box Name`   | string           | No        | No               | User-editable box display name                                         |
-| `Owner`      | string           | No        | No\*             | Box owner; optional in sheet, **required in UI forms** for attribution |
+| `Owner`      | string           | No        | No               | Optional box owner                                                     |
 | `Categories` | string           | No        | No               | Newline-separated (`\n`) list of single-line category names            |
 | `Notes`      | string           | No        | No               | Free-form notes metadata                                               |
 | `Override`   | string           | No        | No               | Whole-box content text (shown above the 9x9 grid; independent of grid) |
 | `A1`..`I9`   | string (81 cols) | No        | No               | 9x9 grid contents (`A`-`I` = rows, `1`-`9` = columns)                  |
 
-\* All `DB_Boxes` metadata and content columns may be blank in existing sheet
-rows, so readers must treat them as optional. UI create/edit forms should still
-require `Owner` so every edited or newly created box has attribution.
+All `DB_Boxes` metadata and content columns may be blank in sheet rows and are
+optional in UI create/edit forms.
 
 ## Box Content and Category Semantics
 

@@ -410,12 +410,6 @@
     event.preventDefault();
     if (isSaving) return;
 
-    const trimmedOwner = draftOwner.trim();
-    if (!trimmedOwner) {
-      saveError = "Owner is required when saving a box.";
-      return;
-    }
-
     saveError = null;
     isSaving = true;
     try {
@@ -423,7 +417,7 @@
         kind: "box",
         id: box.id,
         name: draftName.trim(),
-        owner: trimmedOwner,
+        owner: draftOwner.trim(),
         categories: draftCategories,
         notes: draftNotes.trim(),
         override: draftOverride.trim(),
@@ -535,14 +529,13 @@
             for="edit-box-owner"
             class="text-muted-foreground text-xs font-semibold tracking-wide uppercase"
           >
-            Owner <span class="text-destructive">*</span>
+            Owner
           </label>
           <ComboboxInput
             id="edit-box-owner"
             value={draftOwner}
             options={existingOwners}
-            placeholder="Enter owner name"
-            required
+            placeholder="Optional owner name"
             disabled={isSaving}
             onChange={(next) => (draftOwner = next)}
           />

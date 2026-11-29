@@ -76,7 +76,7 @@ export type CreateEntityRequest =
       drawerId: string;
       number: number;
       name?: string;
-      owner: string;
+      owner?: string;
       categories?: string[];
       notes?: string;
       override?: string;
