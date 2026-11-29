@@ -468,7 +468,7 @@
           <textarea
             id="add-entity-override"
             rows="2"
-            placeholder="Optional whole-box description"
+            placeholder="Whole-box contents"
             disabled={isSubmitting}
             bind:value={override}
             class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-16 w-full resize-y rounded-md border px-3 py-2 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"

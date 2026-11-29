@@ -111,6 +111,17 @@ export type UpdateEntityRequest =
       notes: string;
       override: string;
       grid: string[][];
+    }
+  | {
+      kind: "box-override";
+      id: string;
+      override: string;
+    }
+  | {
+      kind: "box-cell";
+      id: string;
+      cellKey: string;
+      value: string;
     };
 
 export interface UpdateEntityResponse {

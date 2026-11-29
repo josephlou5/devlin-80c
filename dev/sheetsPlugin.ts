@@ -503,6 +503,58 @@ function applyDevUpdateEntity(
       return;
     }
 
+    case "box-override": {
+      const id = (request.id ?? "").trim();
+      const existing = current.boxes.find((b) => b.id === id);
+      if (!existing) {
+        throw new Error(`Box "${id}" was not found.`);
+      }
+      overlay.updatedBoxes.set(id, {
+        name: existing.name,
+        owner: existing.owner,
+        categories: [...existing.categories],
+        notes: existing.notes,
+        override: (request.override ?? "").trim(),
+        grid: existing.grid.map((row) => [...row]),
+      });
+      return;
+    }
+
+    case "box-cell": {
+      const id = (request.id ?? "").trim();
+      const existing = current.boxes.find((b) => b.id === id);
+      if (!existing) {
+        throw new Error(`Box "${id}" was not found.`);
+      }
+      const cellKey = (request.cellKey ?? "").trim();
+      const rowLetter = cellKey[0];
+      const colNumber = Number(cellKey.slice(1));
+      const rowIndex = GRID_ROWS.indexOf(
+        rowLetter as (typeof GRID_ROWS)[number]
+      );
+      const colIndex = colNumber - 1;
+      if (
+        rowIndex < 0 ||
+        !Number.isInteger(colNumber) ||
+        colIndex < 0 ||
+        colIndex >= GRID_COLS.length ||
+        cellKey !== `${rowLetter}${colNumber}`
+      ) {
+        throw new Error(`Invalid grid cell "${cellKey}".`);
+      }
+      const nextGrid = existing.grid.map((row) => [...row]);
+      nextGrid[rowIndex][colIndex] = (request.value ?? "").trim();
+      overlay.updatedBoxes.set(id, {
+        name: existing.name,
+        owner: existing.owner,
+        categories: [...existing.categories],
+        notes: existing.notes,
+        override: existing.override,
+        grid: nextGrid,
+      });
+      return;
+    }
+
     default: {
       const exhaustiveCheck: never = request;
       throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);

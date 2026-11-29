@@ -698,6 +698,37 @@ function applyEntityUpdate(
       return;
     }
 
+    case "box-override": {
+      const id = (request.id ?? "").trim();
+      if (!id) throw new Error("Box ID is required.");
+
+      const sheet = getSheetOrThrow(ss, "DB_Boxes");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Boxes", values, ["ID", "Override"]);
+      const rowIndex = findRowIndexById(values, headers, id, "Box");
+      writeChangedTextCells(sheet, rowIndex + 1, values[rowIndex], headers, [
+        { header: "Override", value: (request.override ?? "").trim() },
+      ]);
+      SpreadsheetApp.flush();
+      return;
+    }
+
+    case "box-cell": {
+      const id = (request.id ?? "").trim();
+      if (!id) throw new Error("Box ID is required.");
+
+      const cellKey = validateGridCellKey(request.cellKey);
+      const sheet = getSheetOrThrow(ss, "DB_Boxes");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Boxes", values, ["ID", cellKey]);
+      const rowIndex = findRowIndexById(values, headers, id, "Box");
+      writeChangedTextCells(sheet, rowIndex + 1, values[rowIndex], headers, [
+        { header: cellKey, value: (request.value ?? "").trim() },
+      ]);
+      SpreadsheetApp.flush();
+      return;
+    }
+
     default: {
       const exhaustiveCheck: never = request;
       throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
@@ -720,6 +751,20 @@ function findRowIndexById(
     }
   }
   throw new Error(`${entityLabel} "${id}" was not found.`);
+}
+
+function validateGridCellKey(rawKey: unknown): string {
+  const cellKey = typeof rawKey === "string" ? rawKey.trim() : "";
+  const rowLetter = cellKey[0];
+  const colNumber = Number(cellKey.slice(1));
+  const isValidRow = (GRID_ROWS as readonly string[]).includes(rowLetter);
+  const isValidCol =
+    Number.isInteger(colNumber) &&
+    (GRID_COLS as readonly number[]).includes(colNumber);
+  if (!isValidRow || !isValidCol || cellKey !== `${rowLetter}${colNumber}`) {
+    throw new Error(`Invalid grid cell "${cellKey}".`);
+  }
+  return cellKey;
 }
 
 function validateAndNormalizeGrid(grid: unknown): string[][] {

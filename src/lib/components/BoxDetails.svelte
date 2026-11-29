@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Check,
     CircleAlert,
     LoaderCircle,
     Pencil,
@@ -8,8 +9,9 @@
     Trash2,
     X,
   } from "@lucide/svelte";
+  import { tick } from "svelte";
   import { cubicOut } from "svelte/easing";
-  import { slide } from "svelte/transition";
+  import { fade, slide } from "svelte/transition";
 
   import { resolve } from "$app/paths";
   import CategoryChip from "$components/CategoryChip.svelte";
@@ -62,9 +64,71 @@
   let draftOverride = $state("");
   let draftGrid = $state<string[][]>([]);
 
+  const SAVED_NOTICE_MS = 3000;
+
+  let isEditingOverride = $state(false);
+  let inlineOverrideDraft = $state("");
+  let isSavingOverride = $state(false);
+  let overrideSaveError = $state<string | null>(null);
+  let overrideJustSaved = $state(false);
+  let overrideSavedTimer: ReturnType<typeof setTimeout> | null = null;
+  let overrideTextareaEl = $state<HTMLTextAreaElement | null>(null);
+
+  let inlineCellDraft = $state("");
+  let isSavingCell = $state(false);
+  let cellSaveError = $state<string | null>(null);
+  let cellJustSavedKey = $state<string | null>(null);
+  let cellSavedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearSavedNotices() {
+    if (overrideSavedTimer !== null) {
+      clearTimeout(overrideSavedTimer);
+      overrideSavedTimer = null;
+    }
+    if (cellSavedTimer !== null) {
+      clearTimeout(cellSavedTimer);
+      cellSavedTimer = null;
+    }
+    overrideJustSaved = false;
+    cellJustSavedKey = null;
+  }
+
+  function flashOverrideSaved() {
+    if (overrideSavedTimer !== null) {
+      clearTimeout(overrideSavedTimer);
+    }
+    overrideJustSaved = true;
+    overrideSavedTimer = setTimeout(() => {
+      overrideJustSaved = false;
+      overrideSavedTimer = null;
+    }, SAVED_NOTICE_MS);
+  }
+
+  function flashCellSaved(cellKey: string) {
+    if (cellSavedTimer !== null) {
+      clearTimeout(cellSavedTimer);
+    }
+    cellJustSavedKey = cellKey;
+    cellSavedTimer = setTimeout(() => {
+      cellJustSavedKey = null;
+      cellSavedTimer = null;
+    }, SAVED_NOTICE_MS);
+  }
+
+  $effect(() => () => clearSavedNotices());
+
   function selectCell(nextKey: string | null) {
-    selectedCellKey = nextKey;
-    onSelectCell?.(nextKey);
+    if (isSavingCell || nextKey === selectedCellKey) return;
+    const apply = () => {
+      cellSaveError = null;
+      selectedCellKey = nextKey;
+      onSelectCell?.(nextKey);
+    };
+    if (isCellDirty || isOverrideDirty) {
+      unsavedChanges.confirmDiscard(apply);
+      return;
+    }
+    apply();
   }
 
   function clearPointerHover() {
@@ -108,7 +172,108 @@
       GRID_COLS.map((__, c) => box.grid[r]?.[c] ?? "")
     );
     saveError = null;
+    isEditingOverride = false;
+    overrideSaveError = null;
+    cellSaveError = null;
     isEditing = true;
+  }
+
+  function handleEditBoxClick() {
+    if (isOverrideDirty || isCellDirty) {
+      unsavedChanges.confirmDiscard(() => startEditing());
+      return;
+    }
+    startEditing();
+  }
+
+  function handleDeleteBoxClick() {
+    if (!onDelete) return;
+    if (isOverrideDirty || isCellDirty) {
+      unsavedChanges.confirmDiscard(() => onDelete());
+      return;
+    }
+    onDelete();
+  }
+
+  function startInlineOverrideEdit() {
+    if (isSavingOverride || isSavingCell) return;
+    const open = () => {
+      inlineOverrideDraft = box.override;
+      overrideSaveError = null;
+      isEditingOverride = true;
+      void tick().then(() => {
+        overrideTextareaEl?.focus();
+      });
+    };
+    if (isCellDirty) {
+      unsavedChanges.confirmDiscard(open);
+      return;
+    }
+    open();
+  }
+
+  function cancelInlineOverrideEdit() {
+    if (isSavingOverride) return;
+    if (isOverrideDirty) {
+      unsavedChanges.confirmDiscard(() => {
+        isEditingOverride = false;
+        overrideSaveError = null;
+      });
+      return;
+    }
+    isEditingOverride = false;
+    overrideSaveError = null;
+  }
+
+  async function saveInlineOverride() {
+    if (isSavingOverride || !isOverrideDirty) return;
+    overrideSaveError = null;
+    isSavingOverride = true;
+    try {
+      await db.updateEntity({
+        kind: "box-override",
+        id: box.id,
+        override: inlineOverrideDraft.trim(),
+      });
+      isEditingOverride = false;
+      flashOverrideSaved();
+    } catch (error) {
+      overrideSaveError =
+        error instanceof Error
+          ? error.message
+          : String(error ?? "Failed to save override.");
+    } finally {
+      isSavingOverride = false;
+    }
+  }
+
+  function cancelInlineCellEdit() {
+    if (isSavingCell || !selectedCell) return;
+    inlineCellDraft = selectedCell.value;
+    cellSaveError = null;
+  }
+
+  async function saveInlineCell() {
+    if (isSavingCell || !selectedCell || !isCellDirty) return;
+    const targetCellKey = selectedCell.key;
+    cellSaveError = null;
+    isSavingCell = true;
+    try {
+      await db.updateEntity({
+        kind: "box-cell",
+        id: box.id,
+        cellKey: targetCellKey,
+        value: inlineCellDraft.trim(),
+      });
+      flashCellSaved(targetCellKey);
+    } catch (error) {
+      cellSaveError =
+        error instanceof Error
+          ? error.message
+          : String(error ?? "Failed to save cell.");
+    } finally {
+      isSavingCell = false;
+    }
   }
 
   const hasUnsavedChanges = $derived.by(() => {
@@ -134,12 +299,59 @@
     return false;
   });
 
+  const activeGrid = $derived(isEditing ? draftGrid : box.grid);
+
+  const filledCount = $derived(
+    activeGrid.reduce(
+      (total, row) =>
+        total + row.filter((cell) => cell.trim().length > 0).length,
+      0
+    )
+  );
+
+  const selectedCell = $derived.by(() => {
+    if (!selectedCellKey) return null;
+    const rowLetter = selectedCellKey[0];
+    const colNumber = Number(selectedCellKey.slice(1));
+    const rowIndex = GRID_ROWS.indexOf(rowLetter as (typeof GRID_ROWS)[number]);
+    const colIndex = colNumber - 1;
+    if (rowIndex < 0 || colIndex < 0 || colIndex >= GRID_COLS.length) {
+      return null;
+    }
+    return {
+      key: selectedCellKey,
+      rowIndex,
+      colIndex,
+      value: activeGrid[rowIndex]?.[colIndex] ?? "",
+    };
+  });
+
+  const isOverrideDirty = $derived(
+    !isEditing &&
+      isEditingOverride &&
+      inlineOverrideDraft.trim() !== box.override.trim()
+  );
+
+  const isCellDirty = $derived(
+    !isEditing &&
+      selectedCell !== null &&
+      inlineCellDraft.trim() !== selectedCell.value.trim()
+  );
+
+  const hasAnyUnsavedChanges = $derived(
+    hasUnsavedChanges || isOverrideDirty || isCellDirty
+  );
+
   $effect(() =>
     unsavedChanges.register(
-      () => hasUnsavedChanges,
+      () => hasAnyUnsavedChanges,
       () => {
         isEditing = false;
         saveError = null;
+        isEditingOverride = false;
+        overrideSaveError = null;
+        inlineCellDraft = selectedCell?.value ?? "";
+        cellSaveError = null;
       }
     )
   );
@@ -228,39 +440,22 @@
     }
   }
 
-  const activeGrid = $derived(isEditing ? draftGrid : box.grid);
-
-  const filledCount = $derived(
-    activeGrid.reduce(
-      (total, row) =>
-        total + row.filter((cell) => cell.trim().length > 0).length,
-      0
-    )
-  );
-
-  const selectedCell = $derived.by(() => {
-    if (!selectedCellKey) return null;
-    const rowLetter = selectedCellKey[0];
-    const colNumber = Number(selectedCellKey.slice(1));
-    const rowIndex = GRID_ROWS.indexOf(rowLetter as (typeof GRID_ROWS)[number]);
-    const colIndex = colNumber - 1;
-    if (rowIndex < 0 || colIndex < 0 || colIndex >= GRID_COLS.length) {
-      return null;
-    }
-    return {
-      key: selectedCellKey,
-      rowIndex,
-      colIndex,
-      value: activeGrid[rowIndex]?.[colIndex] ?? "",
-    };
+  $effect(() => {
+    // Keep the inline cell editor synced with the selected cell's saved value.
+    inlineCellDraft = selectedCell?.value ?? "";
+    cellSaveError = null;
   });
 
   $effect(() => {
-    // Reset hover and exit edit mode whenever a different box is selected.
+    // Reset hover and exit edit modes whenever a different box is selected.
     void box.id;
     clearHover();
+    clearSavedNotices();
     isEditing = false;
     saveError = null;
+    isEditingOverride = false;
+    overrideSaveError = null;
+    cellSaveError = null;
   });
 </script>
 
@@ -431,7 +626,7 @@
         <textarea
           id="edit-box-override"
           rows="2"
-          placeholder="Optional whole-box description"
+          placeholder="Whole-box contents"
           disabled={isSaving}
           bind:value={draftOverride}
           class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-16 w-full resize-y rounded-md border p-3 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
@@ -577,7 +772,7 @@
               type="button"
               disabled={!canDelete}
               class="border-destructive/40 bg-background text-destructive enabled:hover:bg-destructive/10 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-              onclick={onDelete}
+              onclick={handleDeleteBoxClick}
             >
               <Trash2 />
               Delete Box
@@ -588,7 +783,7 @@
         <button
           type="button"
           class="border-border bg-background text-foreground hover:bg-accent inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors"
-          onclick={startEditing}
+          onclick={handleEditBoxClick}
         >
           <Pencil />
           Edit Box
@@ -655,21 +850,114 @@
     </dl>
 
     <div class="flex flex-col gap-2">
-      <div class="flex items-baseline justify-between gap-2">
-        <h3 class="text-foreground text-sm font-semibold">
-          Override (Whole-Box Content)
-        </h3>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="text-foreground text-sm font-semibold">
+            Override (Whole-Box Content)
+          </h3>
+          {#if overrideJustSaved && !isEditingOverride}
+            <span
+              transition:fade={{ duration: 150 }}
+              role="status"
+              class="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+            >
+              <Check strokeWidth={2.5} />
+              Saved
+            </span>
+          {/if}
+        </div>
+        {#if !isEditingOverride}
+          <button
+            type="button"
+            class="text-muted-foreground hover:text-foreground inline-flex cursor-pointer items-center gap-1 text-xs font-medium transition-colors"
+            onclick={startInlineOverrideEdit}
+          >
+            <Pencil />
+            Edit
+          </button>
+        {/if}
       </div>
-      <div
-        class={[
-          "rounded-md border p-3 text-sm whitespace-pre-wrap",
-          box.override.trim()
-            ? "border-border bg-muted/40 text-foreground"
-            : "border-border text-muted-foreground border-dashed italic",
-        ]}
-      >
-        {box.override.trim() ? box.override : "None"}
-      </div>
+
+      {#if isEditingOverride}
+        <div
+          transition:slide={{ duration: 150, easing: cubicOut }}
+          class="border-border bg-muted/40 flex flex-col gap-2 rounded-md border p-3"
+        >
+          <textarea
+            bind:this={overrideTextareaEl}
+            rows="2"
+            aria-label="Override (Whole-Box Content)"
+            placeholder="Whole-box contents"
+            disabled={isSavingOverride}
+            bind:value={inlineOverrideDraft}
+            onkeydown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                void saveInlineOverride();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                cancelInlineOverrideEdit();
+              }
+            }}
+            class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-16 w-full resize-y rounded-md border px-3 py-2 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
+          ></textarea>
+
+          {#if overrideSaveError}
+            <div
+              transition:slide={{ duration: 150, easing: cubicOut }}
+              role="alert"
+              class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-2 rounded-md border p-2.5 text-xs"
+            >
+              <CircleAlert class="mt-0.5 shrink-0" />
+              <span>{overrideSaveError}</span>
+            </div>
+          {/if}
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-muted-foreground text-xs">
+              Press Cmd/Ctrl+Enter to save
+            </span>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSavingOverride}
+                class="border-border bg-background text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                onclick={cancelInlineOverrideEdit}
+              >
+                <X />
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSavingOverride || !isOverrideDirty}
+                class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                onclick={() => void saveInlineOverride()}
+              >
+                {#if isSavingOverride}
+                  <LoaderCircle class="animate-spin" />
+                  Saving...
+                {:else}
+                  <Save />
+                  Save
+                {/if}
+              </button>
+            </div>
+          </div>
+        </div>
+      {:else}
+        <button
+          type="button"
+          class={[
+            "hover:border-primary/45 hover:bg-accent/40 w-full cursor-pointer rounded-md border p-3 text-left text-sm whitespace-pre-wrap transition-colors",
+            box.override.trim()
+              ? "border-border bg-muted/40 text-foreground"
+              : "border-border text-muted-foreground border-dashed italic",
+          ]}
+          onclick={startInlineOverrideEdit}
+        >
+          {box.override.trim() ? box.override : "None"}
+        </button>
+      {/if}
     </div>
 
     <div class="flex flex-col gap-3">
@@ -683,27 +971,101 @@
       {#if selectedCell}
         <div
           transition:slide={{ duration: 150, easing: cubicOut }}
-          class="border-border bg-muted/50 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
+          class="border-border bg-muted/50 flex flex-col gap-2 rounded-md border p-3 text-sm"
         >
-          <div class="flex items-baseline gap-2">
-            <span class="text-foreground font-mono font-semibold">
-              {selectedCell.key}:
-            </span>
-            <span class="text-foreground whitespace-pre-wrap">
-              {#if selectedCell.value.trim()}
-                {selectedCell.value}
-              {:else}
-                <span class="text-muted-foreground italic">Empty</span>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <label
+                for="inline-cell-editor"
+                class="text-foreground font-mono text-xs font-semibold"
+              >
+                Cell {selectedCell.key}
+              </label>
+              {#if cellJustSavedKey === selectedCell.key && !isCellDirty && !isSavingCell}
+                <span
+                  transition:fade={{ duration: 150 }}
+                  role="status"
+                  class="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+                >
+                  <Check strokeWidth={2.5} />
+                  Saved
+                </span>
               {/if}
-            </span>
+            </div>
+            <button
+              type="button"
+              disabled={isSavingCell}
+              class="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline disabled:cursor-not-allowed disabled:opacity-50"
+              onclick={() => selectCell(null)}
+            >
+              Clear selection
+            </button>
           </div>
-          <button
-            type="button"
-            class="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline"
-            onclick={() => selectCell(null)}
-          >
-            Clear selection
-          </button>
+
+          <textarea
+            id="inline-cell-editor"
+            rows="2"
+            placeholder="Empty"
+            disabled={isSavingCell}
+            bind:value={inlineCellDraft}
+            onkeydown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                void saveInlineCell();
+              } else if (event.key === "Escape" && isCellDirty) {
+                event.preventDefault();
+                cancelInlineCellEdit();
+              }
+            }}
+            class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-h-14 w-full resize-y rounded-md border px-2.5 py-1.5 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
+          ></textarea>
+
+          {#if cellSaveError}
+            <div
+              transition:slide={{ duration: 150, easing: cubicOut }}
+              role="alert"
+              class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-2 rounded-md border p-2.5 text-xs"
+            >
+              <CircleAlert class="mt-0.5 shrink-0" />
+              <span>{cellSaveError}</span>
+            </div>
+          {/if}
+
+          {#if isCellDirty || isSavingCell}
+            <div
+              transition:slide={{ duration: 140, easing: cubicOut }}
+              class="flex flex-wrap items-center justify-between gap-2"
+            >
+              <span class="text-muted-foreground text-xs">
+                Press Cmd/Ctrl+Enter to save
+              </span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingCell}
+                  class="border-border bg-background text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  onclick={cancelInlineCellEdit}
+                >
+                  <X />
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingCell || !isCellDirty}
+                  class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  onclick={() => void saveInlineCell()}
+                >
+                  {#if isSavingCell}
+                    <LoaderCircle class="animate-spin" />
+                    Saving...
+                  {:else}
+                    <Save />
+                    Save
+                  {/if}
+                </button>
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
 
@@ -809,7 +1171,9 @@
                         {cellKey}
                       </span>
                       {#if hasValue}
-                        <span class="line-clamp-2 leading-tight font-medium">
+                        <span
+                          class="line-clamp-2 leading-tight font-medium wrap-break-word whitespace-pre-wrap"
+                        >
                           {cellValue}
                         </span>
                       {/if}
