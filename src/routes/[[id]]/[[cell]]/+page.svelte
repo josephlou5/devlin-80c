@@ -286,7 +286,9 @@
     if (selectedBox && selectedDrawer) {
       levels.push({
         key: "box",
-        label: selectedBox.name || `Box ${selectedBox.number}`,
+        label: selectedBox.name
+          ? `${selectedBox.name} (Box ${selectedBox.number})`
+          : `Box ${selectedBox.number}`,
         allLabel: "All Boxes",
         selectedId: selectedBox.id,
         options: boxesForDrawer.map((box) => {
