@@ -1,5 +1,9 @@
-import { fetchDatabase } from "$lib/api";
-import type { FreezerDatabase } from "$lib/types";
+import { createEntity as apiCreateEntity, fetchDatabase } from "$lib/api";
+import type {
+  CreateEntityRequest,
+  CreateEntityResponse,
+  FreezerDatabase,
+} from "$lib/types";
 
 class DatabaseStore {
   data = $state<FreezerDatabase | null>(null);
@@ -27,6 +31,14 @@ class DatabaseStore {
     if (!this.hasAttemptedLoad && !this.isLoading) {
       void this.load();
     }
+  }
+
+  async createEntity(
+    request: CreateEntityRequest
+  ): Promise<CreateEntityResponse> {
+    const response = await apiCreateEntity(request);
+    this.data = response.database;
+    return response;
   }
 }
 

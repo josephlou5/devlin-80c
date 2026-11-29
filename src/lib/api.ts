@@ -1,4 +1,8 @@
-import type { FreezerDatabase } from "$lib/types";
+import type {
+  CreateEntityRequest,
+  CreateEntityResponse,
+  FreezerDatabase,
+} from "$lib/types";
 
 /**
  * Loads the full freezer database from the bound Google Spreadsheet via
@@ -20,26 +24,70 @@ export async function fetchDatabase(): Promise<FreezerDatabase> {
     return payload as FreezerDatabase;
   }
 
+  return callAppsScript<FreezerDatabase>("getDatabase");
+}
+
+/**
+ * Creates a new entity row in the bound Google Spreadsheet via
+ * `google.script.run.createEntity(...)`. During `vite dev`, posts to the local
+ * in-memory dev middleware instead.
+ */
+export async function createEntity(
+  request: CreateEntityRequest
+): Promise<CreateEntityResponse> {
+  if (import.meta.env.DEV) {
+    const response = await fetch("/__dev/entities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    const payload = (await response.json()) as
+      CreateEntityResponse | { error?: string };
+    if (!response.ok) {
+      const errorMessage =
+        "error" in payload && typeof payload.error === "string"
+          ? payload.error
+          : `Dev server returned HTTP ${response.status}.`;
+      throw new Error(errorMessage);
+    }
+    return payload as CreateEntityResponse;
+  }
+
+  return callAppsScript<CreateEntityResponse>("createEntity", request);
+}
+
+function callAppsScript<T>(
+  functionName: string,
+  ...args: unknown[]
+): Promise<T> {
   // Use `typeof` because bare `google?.script` throws a `ReferenceError`
   // outside Apps Script where `google` is undeclared.
   if (typeof google === "undefined" || !google.script?.run) {
-    throw new Error(
-      "google.script.run is unavailable. Open this app via Google Apps Script."
+    return Promise.reject(
+      new Error(
+        "google.script.run is unavailable. " +
+          "Open this app via Google Apps Script."
+      )
     );
   }
 
   return new Promise((resolve, reject) => {
-    google.script.run
+    const runner = google.script.run
       .withSuccessHandler((result: unknown) => {
         if (!result || typeof result !== "object") {
-          reject(new Error("Apps Script returned an empty database response."));
+          reject(
+            new Error(
+              `Apps Script returned an empty response for "${functionName}".`
+            )
+          );
           return;
         }
-        resolve(result as FreezerDatabase);
+        resolve(result as T);
       })
       .withFailureHandler((error: Error) => {
         reject(error);
-      })
-      .getDatabase();
+      }) as unknown as Record<string, (...fnArgs: unknown[]) => void>;
+
+    runner[functionName](...args);
   });
 }

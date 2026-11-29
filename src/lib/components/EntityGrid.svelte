@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight } from "@lucide/svelte";
+  import { ChevronRight, Plus } from "@lucide/svelte";
 
   export interface EntityCardItem {
     id: string;
@@ -14,21 +14,37 @@
     items: EntityCardItem[];
     emptyMessage: string;
     onSelect: (id: string) => void;
+    addLabel?: string;
+    onAdd?: () => void;
   }
 
-  const { title, items, emptyMessage, onSelect }: Props = $props();
+  const { title, items, emptyMessage, onSelect, addLabel, onAdd }: Props =
+    $props();
 </script>
 
 <section class="flex flex-col gap-3" aria-label={title}>
   <div class="flex items-center justify-between gap-2">
-    <h2 class="text-foreground text-lg font-semibold tracking-tight">
-      {title}
-    </h2>
-    <span
-      class="bg-secondary text-secondary-foreground rounded-full px-2.5 py-0.5 text-xs font-medium"
-    >
-      {items.length}
-    </span>
+    <div class="flex items-center gap-2">
+      <h2 class="text-foreground text-lg font-semibold tracking-tight">
+        {title}
+      </h2>
+      <span
+        class="bg-secondary text-secondary-foreground rounded-full px-2.5 py-0.5 text-xs font-medium"
+      >
+        {items.length}
+      </span>
+    </div>
+
+    {#if addLabel && onAdd}
+      <button
+        type="button"
+        class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+        onclick={onAdd}
+      >
+        <Plus />
+        {addLabel}
+      </button>
+    {/if}
   </div>
 
   {#if items.length === 0}

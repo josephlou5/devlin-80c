@@ -46,3 +46,52 @@ export interface FreezerDatabase {
   drawers: Drawer[];
   boxes: Box[];
 }
+
+export type EntityKind = "freezer" | "shelf" | "rack" | "drawer" | "box";
+
+export type CreateEntityRequest =
+  | {
+      kind: "freezer";
+      name?: string;
+    }
+  | {
+      kind: "shelf";
+      freezerId: string;
+    }
+  | {
+      kind: "rack";
+      shelfId: string;
+    }
+  | {
+      kind: "drawer";
+      rackId: string;
+    }
+  | {
+      kind: "box";
+      drawerId: string;
+      name?: string;
+      owner: string;
+      categories?: string[];
+      notes?: string;
+      override?: string;
+    };
+
+export interface CreateEntityResponse {
+  createdId: string;
+  createdNumber: number;
+  database: FreezerDatabase;
+}
+
+/**
+ * Computes the next sequential positive integer number (`max + 1`, or `1` when
+ * empty) for a new entity within its parent.
+ */
+export function getNextEntityNumber(numbers: readonly number[]): number {
+  let max = 0;
+  for (const num of numbers) {
+    if (Number.isFinite(num) && num > max) {
+      max = num;
+    }
+  }
+  return max + 1;
+}

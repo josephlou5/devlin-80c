@@ -2,6 +2,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import AddEntityDialog from "$components/AddEntityDialog.svelte";
   import BoxDetails from "$components/BoxDetails.svelte";
   import BreadcrumbNav, {
     type BreadcrumbLevel,
@@ -15,7 +16,10 @@
     navState,
     resolveSelectionById,
   } from "$lib/navigation.svelte";
-  import { summarizeBoxContent } from "$lib/search";
+  import { getAvailableOwners, summarizeBoxContent } from "$lib/search";
+  import { type EntityKind, getNextEntityNumber } from "$lib/types";
+
+  let isAddDialogOpen = $state(false);
 
   function formatCount(
     count: number,
@@ -188,7 +192,12 @@
   });
 
   const currentGrid = $derived.by<{
+    kind: EntityKind;
+    parentId?: string;
+    parentPath: string[];
+    nextNumber: number;
     title: string;
+    addLabel: string;
     items: EntityCardItem[];
     emptyMessage: string;
     onSelect: (id: string) => void;
@@ -197,7 +206,11 @@
 
     if (!selectedFreezer) {
       return {
+        kind: "freezer",
+        parentPath: [],
+        nextNumber: getNextEntityNumber(database.freezers.map((f) => f.number)),
         title: "Freezers",
+        addLabel: "Add Freezer",
         emptyMessage: "No freezers found in this spreadsheet.",
         onSelect: (id) => navigateTo(id),
         items: database.freezers.map((freezer) => {
@@ -214,9 +227,17 @@
       };
     }
 
+    const freezerLabel =
+      selectedFreezer.name || `Freezer ${selectedFreezer.number}`;
+
     if (!selectedShelf) {
       return {
+        kind: "shelf",
+        parentId: selectedFreezer.id,
+        parentPath: [freezerLabel],
+        nextNumber: getNextEntityNumber(shelvesForFreezer.map((s) => s.number)),
         title: "Shelves",
+        addLabel: "Add Shelf",
         emptyMessage: "No shelves in this freezer.",
         onSelect: (id) => navigateTo(id),
         items: shelvesForFreezer.map((shelf) => {
@@ -234,7 +255,12 @@
 
     if (!selectedRack) {
       return {
+        kind: "rack",
+        parentId: selectedShelf.id,
+        parentPath: [freezerLabel, `Shelf ${selectedShelf.number}`],
+        nextNumber: getNextEntityNumber(racksForShelf.map((r) => r.number)),
         title: "Racks",
+        addLabel: "Add Rack",
         emptyMessage: "No racks on this shelf.",
         onSelect: (id) => navigateTo(id),
         items: racksForShelf.map((rack) => {
@@ -252,7 +278,16 @@
 
     if (!selectedDrawer) {
       return {
+        kind: "drawer",
+        parentId: selectedRack.id,
+        parentPath: [
+          freezerLabel,
+          `Shelf ${selectedShelf.number}`,
+          `Rack ${selectedRack.number}`,
+        ],
+        nextNumber: getNextEntityNumber(drawersForRack.map((d) => d.number)),
         title: "Drawers",
+        addLabel: "Add Drawer",
         emptyMessage: "No drawers in this rack.",
         onSelect: (id) => navigateTo(id),
         items: drawersForRack.map((drawer) => {
@@ -269,7 +304,17 @@
     }
 
     return {
+      kind: "box",
+      parentId: selectedDrawer.id,
+      parentPath: [
+        freezerLabel,
+        `Shelf ${selectedShelf.number}`,
+        `Rack ${selectedRack.number}`,
+        `Drawer ${selectedDrawer.number}`,
+      ],
+      nextNumber: getNextEntityNumber(boxesForDrawer.map((b) => b.number)),
       title: "Boxes",
+      addLabel: "Add Box",
       emptyMessage: "No boxes in this drawer.",
       onSelect: (id) => navigateTo(id),
       items: boxesForDrawer.map((box) => ({
@@ -286,6 +331,16 @@
         meta: summarizeBoxContent(box),
       })),
     };
+  });
+
+  const existingOwners = $derived(
+    database ? getAvailableOwners(database).owners : []
+  );
+
+  $effect(() => {
+    // Close the dialog when navigating to another layer.
+    void page.params.id;
+    isAddDialogOpen = false;
   });
 </script>
 
@@ -321,6 +376,24 @@
       items={currentGrid.items}
       emptyMessage={currentGrid.emptyMessage}
       onSelect={currentGrid.onSelect}
+      addLabel={currentGrid.addLabel}
+      onAdd={() => (isAddDialogOpen = true)}
     />
+
+    {#if isAddDialogOpen && database}
+      <AddEntityDialog
+        kind={currentGrid.kind}
+        parentId={currentGrid.parentId}
+        parentPath={currentGrid.parentPath}
+        nextNumber={currentGrid.nextNumber}
+        {existingOwners}
+        existingCategories={database.categories}
+        onClose={() => (isAddDialogOpen = false)}
+        onCreated={(createdId) => {
+          isAddDialogOpen = false;
+          navigateTo(createdId);
+        }}
+      />
+    {/if}
   {/if}
 {/if}

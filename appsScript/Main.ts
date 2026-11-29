@@ -1,10 +1,24 @@
-import type { FreezerDatabase } from "../src/lib/types.ts";
+import {
+  type CreateEntityRequest,
+  type CreateEntityResponse,
+  type FreezerDatabase,
+  getNextEntityNumber,
+} from "../src/lib/types.ts";
 import {
   parseDatabase,
   SHEET_NAMES,
   type SheetName,
   type SheetValues,
 } from "./parser.ts";
+
+type Spreadsheet = GoogleAppsScript.Spreadsheet.Spreadsheet;
+type Sheet = GoogleAppsScript.Spreadsheet.Sheet;
+
+interface CellWrite {
+  header: string;
+  value: string | number;
+  plainText?: boolean;
+}
 
 /**
  * Serves the single-file Svelte web app built into `build/index.html`.
@@ -20,10 +34,7 @@ export function doGet(): GoogleAppsScript.HTML.HtmlOutput {
  * normalized database payload for the frontend viewer.
  */
 export function getDatabase(): FreezerDatabase {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) {
-    throw new Error("No active spreadsheet is bound to this Apps Script.");
-  }
+  const ss = getActiveSpreadsheetOrThrow();
 
   const sheetValues = {} as SheetValues;
   for (const sheetName of SHEET_NAMES) {
@@ -33,14 +44,401 @@ export function getDatabase(): FreezerDatabase {
   return parseDatabase(ss.getName(), sheetValues, { skipFormulaRow: true });
 }
 
-function readDisplayValues(
-  ss: GoogleAppsScript.Spreadsheet.Spreadsheet,
-  sheetName: SheetName
-): string[][] {
+/**
+ * Appends a new entity row to the corresponding `DB_*` sheet with an
+ * auto-computed next entity number, leaving formula-generated (`ID`) and extra
+ * columns untouched, then returns the created ID and refreshed database.
+ */
+export function createEntity(
+  request: CreateEntityRequest
+): CreateEntityResponse {
+  if (!request || typeof request !== "object") {
+    throw new Error("Invalid createEntity request.");
+  }
+
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30_000);
+  try {
+    const ss = getActiveSpreadsheetOrThrow();
+    const { createdId, createdNumber } = writeNewEntityRow(ss, request);
+    const database = getDatabase();
+    return { createdId, createdNumber, database };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getActiveSpreadsheetOrThrow(): Spreadsheet {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    throw new Error("No active spreadsheet is bound to this Apps Script.");
+  }
+  return ss;
+}
+
+function writeNewEntityRow(
+  ss: Spreadsheet,
+  request: CreateEntityRequest
+): { createdId: string; createdNumber: number } {
+  switch (request.kind) {
+    case "freezer": {
+      const sheet = getSheetOrThrow(ss, "DB_Freezers");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Freezers", values, [
+        "ID",
+        "Freezer Name",
+        "Freezer Number",
+      ]);
+      const numberCol = getHeaderCol(headers, "Freezer Number");
+      const nextNumber = computeNextNumberFromRows(values, numberCol);
+      const writes: CellWrite[] = [
+        {
+          header: "Freezer Name",
+          value: (request.name ?? "").trim(),
+          plainText: true,
+        },
+        { header: "Freezer Number", value: nextNumber },
+      ];
+      const createdId = appendEntityRow(
+        sheet,
+        "DB_Freezers",
+        values,
+        headers,
+        [getHeaderCol(headers, "ID"), numberCol],
+        writes
+      );
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "shelf": {
+      const freezerId = (request.freezerId ?? "").trim();
+      assertParentExists(ss, "DB_Freezers", freezerId, "Freezer");
+
+      const sheet = getSheetOrThrow(ss, "DB_Shelves");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Shelves", values, [
+        "ID",
+        "Freezer ID",
+        "Shelf Number",
+      ]);
+      const parentCol = getHeaderCol(headers, "Freezer ID");
+      const numberCol = getHeaderCol(headers, "Shelf Number");
+      const nextNumber = computeNextNumberFromRows(values, numberCol, {
+        col: parentCol,
+        value: freezerId,
+      });
+      const writes: CellWrite[] = [
+        { header: "Freezer ID", value: freezerId, plainText: true },
+        { header: "Shelf Number", value: nextNumber },
+      ];
+      const createdId = appendEntityRow(
+        sheet,
+        "DB_Shelves",
+        values,
+        headers,
+        [getHeaderCol(headers, "ID"), parentCol, numberCol],
+        writes
+      );
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "rack": {
+      const shelfId = (request.shelfId ?? "").trim();
+      assertParentExists(ss, "DB_Shelves", shelfId, "Shelf");
+
+      const sheet = getSheetOrThrow(ss, "DB_Racks");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Racks", values, [
+        "ID",
+        "Shelf ID",
+        "Rack Number",
+      ]);
+      const parentCol = getHeaderCol(headers, "Shelf ID");
+      const numberCol = getHeaderCol(headers, "Rack Number");
+      const nextNumber = computeNextNumberFromRows(values, numberCol, {
+        col: parentCol,
+        value: shelfId,
+      });
+      const writes: CellWrite[] = [
+        { header: "Shelf ID", value: shelfId, plainText: true },
+        { header: "Rack Number", value: nextNumber },
+      ];
+      const createdId = appendEntityRow(
+        sheet,
+        "DB_Racks",
+        values,
+        headers,
+        [getHeaderCol(headers, "ID"), parentCol, numberCol],
+        writes
+      );
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "drawer": {
+      const rackId = (request.rackId ?? "").trim();
+      assertParentExists(ss, "DB_Racks", rackId, "Rack");
+
+      const sheet = getSheetOrThrow(ss, "DB_Drawers");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Drawers", values, [
+        "ID",
+        "Rack ID",
+        "Drawer Number",
+      ]);
+      const parentCol = getHeaderCol(headers, "Rack ID");
+      const numberCol = getHeaderCol(headers, "Drawer Number");
+      const nextNumber = computeNextNumberFromRows(values, numberCol, {
+        col: parentCol,
+        value: rackId,
+      });
+      const writes: CellWrite[] = [
+        { header: "Rack ID", value: rackId, plainText: true },
+        { header: "Drawer Number", value: nextNumber },
+      ];
+      const createdId = appendEntityRow(
+        sheet,
+        "DB_Drawers",
+        values,
+        headers,
+        [getHeaderCol(headers, "ID"), parentCol, numberCol],
+        writes
+      );
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "box": {
+      const drawerId = (request.drawerId ?? "").trim();
+      assertParentExists(ss, "DB_Drawers", drawerId, "Drawer");
+
+      const owner = (request.owner ?? "").trim();
+      if (!owner) {
+        throw new Error("Owner is required when creating a box.");
+      }
+
+      const categories = normalizeCategories(request.categories ?? []);
+      const sheet = getSheetOrThrow(ss, "DB_Boxes");
+      const values = sheet.getDataRange().getDisplayValues();
+      const headers = buildHeaderIndex("DB_Boxes", values, [
+        "ID",
+        "Drawer ID",
+        "Box Number",
+        "Box Name",
+        "Owner",
+        "Categories",
+        "Notes",
+        "Override",
+      ]);
+      const parentCol = getHeaderCol(headers, "Drawer ID");
+      const numberCol = getHeaderCol(headers, "Box Number");
+      const nextNumber = computeNextNumberFromRows(values, numberCol, {
+        col: parentCol,
+        value: drawerId,
+      });
+      const writes: CellWrite[] = [
+        { header: "Drawer ID", value: drawerId, plainText: true },
+        { header: "Box Number", value: nextNumber },
+        {
+          header: "Box Name",
+          value: (request.name ?? "").trim(),
+          plainText: true,
+        },
+        { header: "Owner", value: owner, plainText: true },
+        {
+          header: "Categories",
+          value: categories.join("\n"),
+          plainText: true,
+        },
+        {
+          header: "Notes",
+          value: (request.notes ?? "").trim(),
+          plainText: true,
+        },
+        {
+          header: "Override",
+          value: (request.override ?? "").trim(),
+          plainText: true,
+        },
+      ];
+      const createdId = appendEntityRow(
+        sheet,
+        "DB_Boxes",
+        values,
+        headers,
+        [getHeaderCol(headers, "ID"), parentCol, numberCol],
+        writes
+      );
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    default: {
+      const exhaustiveCheck: never = request;
+      throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
+    }
+  }
+}
+
+function getSheetOrThrow(ss: Spreadsheet, sheetName: SheetName): Sheet {
   const sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
     throw new Error(`Missing required sheet "${sheetName}".`);
   }
+  return sheet;
+}
+
+function buildHeaderIndex(
+  sheetName: SheetName,
+  values: string[][],
+  requiredHeaders: readonly string[]
+): Map<string, number> {
+  if (values.length === 0) {
+    throw new Error(`Sheet "${sheetName}" is empty (missing header row).`);
+  }
+
+  const headerIndex = new Map<string, number>();
+  values[0].forEach((rawHeader, index) => {
+    const header = rawHeader.trim();
+    if (header && !headerIndex.has(header)) {
+      headerIndex.set(header, index);
+    }
+  });
+
+  const missing = requiredHeaders.filter((header) => !headerIndex.has(header));
+  if (missing.length > 0) {
+    throw new Error(
+      `Sheet "${sheetName}" is missing required header(s): ` +
+        `${missing.join(", ")}.`
+    );
+  }
+
+  return headerIndex;
+}
+
+function getHeaderCol(headers: Map<string, number>, header: string): number {
+  const col = headers.get(header);
+  if (col === undefined) {
+    throw new Error(`Missing header column "${header}".`);
+  }
+  return col;
+}
+
+function assertParentExists(
+  ss: Spreadsheet,
+  parentSheetName: SheetName,
+  parentId: string,
+  parentLabel: string
+): void {
+  if (!parentId) {
+    throw new Error(`${parentLabel} ID is required.`);
+  }
+  const sheet = getSheetOrThrow(ss, parentSheetName);
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = buildHeaderIndex(parentSheetName, values, ["ID"]);
+  const idCol = getHeaderCol(headers, "ID");
+  for (let i = 2; i < values.length; i++) {
+    if ((values[i][idCol] ?? "").trim() === parentId) {
+      return;
+    }
+  }
+  throw new Error(`${parentLabel} "${parentId}" was not found.`);
+}
+
+function computeNextNumberFromRows(
+  values: string[][],
+  numberCol: number,
+  parentFilter?: { col: number; value: string }
+): number {
+  const numbers: number[] = [];
+  for (let i = 2; i < values.length; i++) {
+    const row = values[i];
+    if (
+      parentFilter &&
+      (row[parentFilter.col] ?? "").trim() !== parentFilter.value
+    ) {
+      continue;
+    }
+    const rawNum = (row[numberCol] ?? "").trim();
+    if (!rawNum) continue;
+    const parsed = Number(rawNum);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      numbers.push(parsed);
+    }
+  }
+  return getNextEntityNumber(numbers);
+}
+
+function findNextAppendRow(
+  values: string[][],
+  trackedCols: readonly number[]
+): number {
+  // Row 1 (index 0) is headers and Row 2 (index 1) is formulas; data starts at
+  // Row 3 (index 2). Never overwrite Row 1 or Row 2.
+  let lastDataRowIndex = 1;
+  for (let i = 2; i < values.length; i++) {
+    const row = values[i];
+    const hasData = trackedCols.some(
+      (col) => (row[col] ?? "").trim().length > 0
+    );
+    if (hasData) {
+      lastDataRowIndex = i;
+    }
+  }
+  return lastDataRowIndex + 2;
+}
+
+function appendEntityRow(
+  sheet: Sheet,
+  sheetName: SheetName,
+  values: string[][],
+  headers: Map<string, number>,
+  trackedCols: readonly number[],
+  writes: readonly CellWrite[]
+): string {
+  const targetRow = findNextAppendRow(values, trackedCols);
+  const maxRows = sheet.getMaxRows();
+  if (targetRow > maxRows) {
+    sheet.insertRowsAfter(maxRows, targetRow - maxRows);
+  }
+
+  for (const write of writes) {
+    if (write.value === "") continue;
+    const col = getHeaderCol(headers, write.header);
+    const cell = sheet.getRange(targetRow, col + 1);
+    if (write.plainText) {
+      cell.setNumberFormat("@");
+    }
+    cell.setValue(write.value);
+  }
+
+  SpreadsheetApp.flush();
+
+  const idCol = getHeaderCol(headers, "ID");
+  const createdId = sheet
+    .getRange(targetRow, idCol + 1)
+    .getDisplayValue()
+    .trim();
+  if (!createdId) {
+    throw new Error(
+      `Row ${targetRow} was added to "${sheetName}", ` +
+        'but its formula-generated "ID" cell stayed empty.'
+    );
+  }
+  return createdId;
+}
+
+function normalizeCategories(categories: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of categories) {
+    const cleaned = raw.replace(/[\r\n]+/g, " ").trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+function readDisplayValues(ss: Spreadsheet, sheetName: SheetName): string[][] {
+  const sheet = getSheetOrThrow(ss, sheetName);
 
   // Use display values so dates and numbers serialize cleanly over
   // `google.script.run` as plain strings.

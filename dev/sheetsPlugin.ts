@@ -1,3 +1,5 @@
+import type { IncomingMessage } from "node:http";
+
 import { loadEnv, type Plugin } from "vite";
 
 import {
@@ -6,9 +8,31 @@ import {
   type SheetName,
   type SheetValues,
 } from "../appsScript/parser.ts";
+import {
+  type Box,
+  type CreateEntityRequest,
+  type CreateEntityResponse,
+  type Drawer,
+  type Freezer,
+  type FreezerDatabase,
+  getNextEntityNumber,
+  GRID_COLS,
+  GRID_ROWS,
+  type Rack,
+  type Shelf,
+} from "../src/lib/types.ts";
 
 const DEV_DATABASE_PATH = "/__dev/database";
+const DEV_ENTITIES_PATH = "/__dev/entities";
 const GVIZ_RESPONSE_PREFIX = "google.visualization.Query.setResponse(";
+
+interface DevCreatedEntities {
+  freezers: Freezer[];
+  shelves: Shelf[];
+  racks: Rack[];
+  drawers: Drawer[];
+  boxes: Box[];
+}
 
 interface GvizCell {
   v?: string | number | boolean | null;
@@ -26,7 +50,8 @@ interface GvizResponse {
 
 /**
  * Vite dev-only plugin that serves `/__dev/database` by querying a
- * link-viewable Google Spreadsheet via Google's `gviz` JSON endpoint.
+ * link-viewable Google Spreadsheet via Google's `gviz` JSON endpoint, plus an
+ * in-memory `/__dev/entities` endpoint for testing entity creation locally.
  *
  * Uses `configureServer`, so none of this code is bundled into
  * `build/index.html`.
@@ -36,32 +61,46 @@ export function devSheetsPlugin(): Plugin {
     name: "dev-sheets-gviz",
     apply: "serve",
     configureServer(server) {
+      const devCreated: DevCreatedEntities = {
+        freezers: [],
+        shelves: [],
+        racks: [],
+        drawers: [],
+        boxes: [],
+      };
+
+      async function loadMergedDatabase(): Promise<FreezerDatabase> {
+        const env = loadEnv(server.config.mode, server.config.root, "");
+        const spreadsheetId = (env.DEV_SPREADSHEET_ID ?? "").trim();
+        if (!spreadsheetId) {
+          throw new Error(
+            "`DEV_SPREADSHEET_ID` is not set. " +
+              "Add `DEV_SPREADSHEET_ID=<spreadsheet-id>` to a `.env` file."
+          );
+        }
+
+        const entries = await Promise.all(
+          SHEET_NAMES.map(
+            async (sheetName): Promise<[SheetName, string[][]]> => [
+              sheetName,
+              await fetchSheetValues(spreadsheetId, sheetName),
+            ]
+          )
+        );
+        const sheetValues = Object.fromEntries(entries) as SheetValues;
+        const base = parseDatabase(
+          `Local dev (${spreadsheetId})`,
+          sheetValues,
+          {
+            skipFormulaRow: false,
+          }
+        );
+        return mergeDevCreated(base, devCreated);
+      }
+
       server.middlewares.use(DEV_DATABASE_PATH, async (_req, res) => {
         try {
-          const env = loadEnv(server.config.mode, server.config.root, "");
-          const spreadsheetId = (env.DEV_SPREADSHEET_ID ?? "").trim();
-          if (!spreadsheetId) {
-            throw new Error(
-              "`DEV_SPREADSHEET_ID` is not set. " +
-                "Add `DEV_SPREADSHEET_ID=<spreadsheet-id>` to a `.env` file."
-            );
-          }
-
-          const entries = await Promise.all(
-            SHEET_NAMES.map(
-              async (sheetName): Promise<[SheetName, string[][]]> => [
-                sheetName,
-                await fetchSheetValues(spreadsheetId, sheetName),
-              ]
-            )
-          );
-          const sheetValues = Object.fromEntries(entries) as SheetValues;
-          const database = parseDatabase(
-            `Local dev (${spreadsheetId})`,
-            sheetValues,
-            { skipFormulaRow: false }
-          );
-
+          const database = await loadMergedDatabase();
           res.statusCode = 200;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(JSON.stringify(database));
@@ -73,8 +112,204 @@ export function devSheetsPlugin(): Plugin {
           res.end(JSON.stringify({ error: message }));
         }
       });
+
+      server.middlewares.use(DEV_ENTITIES_PATH, async (req, res) => {
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "Method not allowed." }));
+          return;
+        }
+
+        try {
+          const request = (await readJsonBody(req)) as CreateEntityRequest;
+          const current = await loadMergedDatabase();
+          const { createdId, createdNumber } = applyDevCreateEntity(
+            current,
+            devCreated,
+            request
+          );
+          const database = mergeDevCreated(current, devCreated);
+          const payload: CreateEntityResponse = {
+            createdId,
+            createdNumber,
+            database,
+          };
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify(payload));
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          res.statusCode = 400;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: message }));
+        }
+      });
     },
   };
+}
+
+function mergeDevCreated(
+  base: FreezerDatabase,
+  created: DevCreatedEntities
+): FreezerDatabase {
+  const freezers = dedupeById([...base.freezers, ...created.freezers]).sort(
+    compareByNumberThenId
+  );
+  const shelves = dedupeById([...base.shelves, ...created.shelves]).sort(
+    compareByNumberThenId
+  );
+  const racks = dedupeById([...base.racks, ...created.racks]).sort(
+    compareByNumberThenId
+  );
+  const drawers = dedupeById([...base.drawers, ...created.drawers]).sort(
+    compareByNumberThenId
+  );
+  const boxes = dedupeById([...base.boxes, ...created.boxes]).sort(
+    compareByNumberThenId
+  );
+  const categories = Array.from(
+    new Set([...base.categories, ...boxes.flatMap((box) => box.categories)])
+  ).sort((a, b) => a.localeCompare(b));
+
+  return {
+    spreadsheetName: base.spreadsheetName,
+    categories,
+    freezers,
+    shelves,
+    racks,
+    drawers,
+    boxes,
+  };
+}
+
+function applyDevCreateEntity(
+  current: FreezerDatabase,
+  created: DevCreatedEntities,
+  request: CreateEntityRequest
+): { createdId: string; createdNumber: number } {
+  switch (request.kind) {
+    case "freezer": {
+      const nextNumber = getNextEntityNumber(
+        current.freezers.map((f) => f.number)
+      );
+      const createdId = `F${nextNumber}`;
+      created.freezers.push({
+        id: createdId,
+        name: (request.name ?? "").trim(),
+        number: nextNumber,
+      });
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "shelf": {
+      const freezerId = (request.freezerId ?? "").trim();
+      if (!current.freezers.some((f) => f.id === freezerId)) {
+        throw new Error(`Freezer "${freezerId}" was not found.`);
+      }
+      const nextNumber = getNextEntityNumber(
+        current.shelves
+          .filter((s) => s.freezerId === freezerId)
+          .map((s) => s.number)
+      );
+      const createdId = `${freezerId}-S${nextNumber}`;
+      created.shelves.push({ id: createdId, freezerId, number: nextNumber });
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "rack": {
+      const shelfId = (request.shelfId ?? "").trim();
+      if (!current.shelves.some((s) => s.id === shelfId)) {
+        throw new Error(`Shelf "${shelfId}" was not found.`);
+      }
+      const nextNumber = getNextEntityNumber(
+        current.racks.filter((r) => r.shelfId === shelfId).map((r) => r.number)
+      );
+      const createdId = `${shelfId}-R${nextNumber}`;
+      created.racks.push({ id: createdId, shelfId, number: nextNumber });
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "drawer": {
+      const rackId = (request.rackId ?? "").trim();
+      if (!current.racks.some((r) => r.id === rackId)) {
+        throw new Error(`Rack "${rackId}" was not found.`);
+      }
+      const nextNumber = getNextEntityNumber(
+        current.drawers.filter((d) => d.rackId === rackId).map((d) => d.number)
+      );
+      const createdId = `${rackId}-D${nextNumber}`;
+      created.drawers.push({ id: createdId, rackId, number: nextNumber });
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    case "box": {
+      const drawerId = (request.drawerId ?? "").trim();
+      if (!current.drawers.some((d) => d.id === drawerId)) {
+        throw new Error(`Drawer "${drawerId}" was not found.`);
+      }
+      const owner = (request.owner ?? "").trim();
+      if (!owner) {
+        throw new Error("Owner is required when creating a box.");
+      }
+      const nextNumber = getNextEntityNumber(
+        current.boxes
+          .filter((b) => b.drawerId === drawerId)
+          .map((b) => b.number)
+      );
+      const createdId = `${drawerId}-B${nextNumber}`;
+      const categories = Array.from(
+        new Set(
+          (request.categories ?? [])
+            .map((entry) => entry.replace(/[\r\n]+/g, " ").trim())
+            .filter(Boolean)
+        )
+      );
+      created.boxes.push({
+        id: createdId,
+        drawerId,
+        number: nextNumber,
+        name: (request.name ?? "").trim(),
+        owner,
+        categories,
+        notes: (request.notes ?? "").trim(),
+        override: (request.override ?? "").trim(),
+        grid: GRID_ROWS.map(() => GRID_COLS.map(() => "")),
+      });
+      return { createdId, createdNumber: nextNumber };
+    }
+
+    default: {
+      const exhaustiveCheck: never = request;
+      throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
+    }
+  }
+}
+
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const byId = new Map<string, T>();
+  for (const item of items) {
+    byId.set(item.id, item);
+  }
+  return Array.from(byId.values());
+}
+
+function compareByNumberThenId(
+  a: { number: number; id: string },
+  b: { number: number; id: string }
+): number {
+  if (a.number !== b.number) return a.number - b.number;
+  return a.id.localeCompare(b.id);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return JSON.parse(raw) as unknown;
 }
 
 async function fetchSheetValues(
