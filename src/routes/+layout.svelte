@@ -4,11 +4,13 @@
   import { CircleAlert, FolderTree, RefreshCw, Search } from "@lucide/svelte";
   import { onMount } from "svelte";
 
-  import { afterNavigate } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import ConfirmDialog from "$components/ConfirmDialog.svelte";
   import { db } from "$lib/database.svelte";
   import { navState } from "$lib/navigation.svelte";
+  import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
   const { children } = $props();
 
@@ -17,6 +19,32 @@
   onMount(() => {
     db.ensureLoaded();
     navState.initAppsScriptHistorySync();
+  });
+
+  beforeNavigate((navigation) => {
+    if (unsavedChanges.consumeNavigationBypass()) return;
+    if (!unsavedChanges.hasUnsavedChanges()) return;
+
+    navigation.cancel();
+    if (navigation.type === "leave") {
+      // Browser tab close/reload uses native `beforeunload` when cancelled.
+      return;
+    }
+
+    const targetHash = navigation.to?.url.hash;
+    const delta = navigation.delta;
+    const navType = navigation.type;
+    unsavedChanges.promptDiscard(() => {
+      unsavedChanges.bypassNextNavigation();
+      if (navType === "popstate" && typeof delta === "number") {
+        history.go(delta);
+      } else if (targetHash !== undefined) {
+        // `targetHash` is SvelteKit's resolved destination hash for the
+        // intercepted navigation.
+        // eslint-disable-next-line svelte/no-navigation-without-resolve
+        void goto(targetHash || resolve("/[[id]]/[[cell]]", {}));
+      }
+    });
   });
 
   afterNavigate((navigation) => {
@@ -85,7 +113,7 @@
           type="button"
           disabled={db.isLoading}
           class="border-border bg-card text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-          onclick={() => void db.load()}
+          onclick={() => unsavedChanges.confirmDiscard(() => void db.load())}
         >
           <RefreshCw class={db.isLoading ? "animate-spin" : ""} />
           {db.isLoading ? "Loading..." : "Refresh"}
@@ -125,3 +153,14 @@
     {/if}
   </div>
 </main>
+
+{#if unsavedChanges.pendingPrompt}
+  <ConfirmDialog
+    title={unsavedChanges.pendingPrompt.title}
+    message={unsavedChanges.pendingPrompt.message}
+    confirmLabel={unsavedChanges.pendingPrompt.confirmLabel}
+    cancelLabel={unsavedChanges.pendingPrompt.cancelLabel}
+    onConfirm={unsavedChanges.pendingPrompt.onConfirm}
+    onCancel={() => unsavedChanges.cancelPrompt()}
+  />
+{/if}

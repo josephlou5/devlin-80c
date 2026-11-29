@@ -12,6 +12,7 @@
   import ComboboxInput from "$components/ComboboxInput.svelte";
   import { db } from "$lib/database.svelte";
   import type { CreateEntityRequest, EntityKind } from "$lib/types";
+  import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
   interface Props {
     kind: EntityKind;
@@ -54,6 +55,7 @@
   let notes = $state("");
   let override = $state("");
   let isSubmitting = $state(false);
+  let isSaved = $state(false);
   let errorMessage = $state<string | null>(null);
 
   const label = $derived(ENTITY_LABELS[kind]);
@@ -139,6 +141,7 @@
     isSubmitting = true;
     try {
       const response = await db.createEntity(request);
+      isSaved = true;
       onCreated(response.createdId);
     } catch (error) {
       errorMessage =
@@ -150,9 +153,35 @@
     }
   }
 
+  const hasUnsavedChanges = $derived(
+    !isSaved &&
+      (name.trim().length > 0 ||
+        owner.trim().length > 0 ||
+        selectedCategories.length > 0 ||
+        newCategoryInput.trim().length > 0 ||
+        notes.trim().length > 0 ||
+        override.trim().length > 0)
+  );
+
+  $effect(() =>
+    unsavedChanges.register(
+      () => hasUnsavedChanges,
+      () => onClose()
+    )
+  );
+
+  function requestClose() {
+    if (isSubmitting) return;
+    unsavedChanges.confirmDiscard(onClose);
+  }
+
   function handleWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && !isSubmitting) {
-      onClose();
+    if (
+      event.key === "Escape" &&
+      !isSubmitting &&
+      !unsavedChanges.pendingPrompt
+    ) {
+      requestClose();
     }
   }
 </script>
@@ -164,8 +193,8 @@
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
   role="presentation"
   onclick={(event) => {
-    if (event.target === event.currentTarget && !isSubmitting) {
-      onClose();
+    if (event.target === event.currentTarget) {
+      requestClose();
     }
   }}
 >
@@ -210,7 +239,7 @@
         aria-label="Close dialog"
         disabled={isSubmitting}
         class="text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer rounded-md p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-        onclick={onClose}
+        onclick={requestClose}
       >
         <X />
       </button>
@@ -382,7 +411,7 @@
           type="button"
           disabled={isSubmitting}
           class="border-border bg-background text-foreground hover:bg-accent cursor-pointer rounded-md border px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-          onclick={onClose}
+          onclick={requestClose}
         >
           Cancel
         </button>

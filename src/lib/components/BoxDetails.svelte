@@ -13,6 +13,7 @@
   import ComboboxInput from "$components/ComboboxInput.svelte";
   import { db } from "$lib/database.svelte";
   import { type Box, GRID_COLS, GRID_ROWS } from "$lib/types";
+  import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
   interface Props {
     box: Box;
@@ -70,10 +71,45 @@
     isEditing = true;
   }
 
+  const hasUnsavedChanges = $derived.by(() => {
+    if (!isEditing) return false;
+    if (draftName.trim() !== box.name.trim()) return true;
+    if (draftOwner.trim() !== box.owner.trim()) return true;
+    if (draftNotes.trim() !== box.notes.trim()) return true;
+    if (draftOverride.trim() !== box.override.trim()) return true;
+    if (newCategoryInput.trim().length > 0) return true;
+    if (
+      draftCategories.length !== box.categories.length ||
+      draftCategories.some((cat, idx) => cat !== box.categories[idx])
+    ) {
+      return true;
+    }
+    for (let r = 0; r < GRID_ROWS.length; r++) {
+      for (let c = 0; c < GRID_COLS.length; c++) {
+        const draftVal = (draftGrid[r]?.[c] ?? "").trim();
+        const origVal = (box.grid[r]?.[c] ?? "").trim();
+        if (draftVal !== origVal) return true;
+      }
+    }
+    return false;
+  });
+
+  $effect(() =>
+    unsavedChanges.register(
+      () => hasUnsavedChanges,
+      () => {
+        isEditing = false;
+        saveError = null;
+      }
+    )
+  );
+
   function cancelEditing() {
     if (isSaving) return;
-    isEditing = false;
-    saveError = null;
+    unsavedChanges.confirmDiscard(() => {
+      isEditing = false;
+      saveError = null;
+    });
   }
 
   const availableCategories = $derived.by(() => {
