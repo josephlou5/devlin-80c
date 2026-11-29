@@ -44,7 +44,7 @@ export function doGet(): GoogleAppsScript.HTML.HtmlOutput {
     );
   }
   return output
-    .setTitle("Devlin Lab -80ºC Freezers")
+    .setTitle("Freezer Inventory")
     .addMetaTag("viewport", "width=device-width, initial-scale=1");
 }
 

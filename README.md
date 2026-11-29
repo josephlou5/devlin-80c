@@ -1,8 +1,7 @@
-# Devlin Lab -80ºC Freezer
+# Freezer Inventory
 
-This is a Svelte web UI + Google Apps Script project that allows the Devlin Lab
-to manage their -80ºC freezer(s) through a shared web interface backed by a
-Google Spreadsheet.
+This is a Svelte web UI + Google Apps Script project for managing lab freezer
+inventories through a shared web interface backed by a Google Spreadsheet.
 
 ## Development
 

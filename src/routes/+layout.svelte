@@ -15,8 +15,8 @@
   import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
   const DEFAULT_HEADER_TITLE = import.meta.env.DEV
-    ? "Devlin Lab -80ºC Freezers (dev)"
-    : "Devlin Lab -80ºC Freezers";
+    ? "Freezer Inventory (dev)"
+    : "Freezer Inventory";
 
   const { children } = $props();
 
@@ -64,7 +64,7 @@
 </script>
 
 <svelte:head>
-  <title>Devlin Lab -80ºC Freezers</title>
+  <title>Freezer Inventory</title>
 </svelte:head>
 
 <main class="p-6">

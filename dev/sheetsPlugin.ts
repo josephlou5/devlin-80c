@@ -28,7 +28,7 @@ import {
 
 const DEV_DATABASE_PATH = "/__dev/database";
 const DEV_ENTITIES_PATH = "/__dev/entities";
-const DEV_FALLBACK_TITLE = "Devlin Lab -80ºC Freezers (dev)";
+const DEV_FALLBACK_TITLE = "Freezer Inventory (dev)";
 const GVIZ_RESPONSE_PREFIX = "google.visualization.Query.setResponse(";
 const MAX_HEAD_SCAN_BYTES = 65_536;
 

@@ -201,7 +201,7 @@
 </script>
 
 <svelte:head>
-  <title>Search | Devlin Lab -80ºC Freezers</title>
+  <title>Search | Freezer Inventory</title>
 </svelte:head>
 
 {#if database}
