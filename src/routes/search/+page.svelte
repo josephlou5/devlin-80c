@@ -373,7 +373,7 @@
               {@const box = indexed.box}
               <li>
                 <article
-                  class="border-border bg-card hover:border-foreground/30 overflow-hidden rounded-lg border transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
+                  class="border-border bg-card hover:border-primary/45 overflow-hidden rounded-lg border transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
                 >
                   <button
                     type="button"

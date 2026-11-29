@@ -87,7 +87,7 @@
           <button
             type="button"
             class={[
-              "group border-border bg-card text-card-foreground hover:border-foreground/30 hover:bg-accent/50 flex size-full cursor-pointer flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm",
+              "group border-border bg-card text-card-foreground hover:border-primary/45 hover:bg-accent/50 flex size-full cursor-pointer flex-col justify-between gap-3 rounded-lg border p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm",
               item.onEdit && "pr-11",
             ]}
             onclick={() => onSelect(item.id)}

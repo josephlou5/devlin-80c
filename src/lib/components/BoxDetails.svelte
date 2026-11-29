@@ -719,7 +719,7 @@
                         isSelected
                           ? "bg-primary text-primary-foreground"
                           : isHovered
-                            ? "bg-accent text-accent-foreground ring-foreground/25 ring-1 ring-inset"
+                            ? "bg-accent text-accent-foreground ring-primary/45 ring-1 ring-inset"
                             : isCrosshair
                               ? hasValue
                                 ? "bg-accent/70 text-foreground"
