@@ -31,8 +31,13 @@
     onSelectCell,
   }: Props = $props();
 
-  let hoveredRow = $state<number | null>(null);
-  let hoveredCol = $state<number | null>(null);
+  let pointerRow = $state<number | null>(null);
+  let pointerCol = $state<number | null>(null);
+  let focusedRow = $state<number | null>(null);
+  let focusedCol = $state<number | null>(null);
+
+  const hoveredRow = $derived(pointerRow ?? focusedRow);
+  const hoveredCol = $derived(pointerCol ?? focusedCol);
 
   let isEditing = $state(false);
   let isSaving = $state(false);
@@ -51,9 +56,19 @@
     onSelectCell?.(nextKey);
   }
 
+  function clearPointerHover() {
+    pointerRow = null;
+    pointerCol = null;
+  }
+
+  function clearFocusHover() {
+    focusedRow = null;
+    focusedCol = null;
+  }
+
   function clearHover() {
-    hoveredRow = null;
-    hoveredCol = null;
+    clearPointerHover();
+    clearFocusHover();
   }
 
   function startEditing() {
@@ -413,13 +428,13 @@
         <div class="overflow-x-auto">
           <table
             class="w-full min-w-180 table-fixed border-collapse"
-            onmouseleave={clearHover}
+            onmouseleave={clearPointerHover}
           >
             <thead>
               <tr>
                 <th
                   class="text-muted-foreground w-9 p-1.5 text-xs font-semibold"
-                  onmouseenter={clearHover}
+                  onmouseenter={clearPointerHover}
                 >
                   <span class="sr-only">Row</span>
                 </th>
@@ -433,8 +448,8 @@
                         : "text-muted-foreground",
                     ]}
                     onmouseenter={() => {
-                      hoveredRow = null;
-                      hoveredCol = colIndex;
+                      pointerRow = null;
+                      pointerCol = colIndex;
                     }}
                   >
                     {col}
@@ -454,8 +469,8 @@
                         : "text-muted-foreground",
                     ]}
                     onmouseenter={() => {
-                      hoveredRow = rowIndex;
-                      hoveredCol = null;
+                      pointerRow = rowIndex;
+                      pointerCol = null;
                     }}
                   >
                     {rowLetter}
@@ -482,8 +497,8 @@
                               : "bg-background",
                       ]}
                       onmouseenter={() => {
-                        hoveredRow = rowIndex;
-                        hoveredCol = colIndex;
+                        pointerRow = rowIndex;
+                        pointerCol = colIndex;
                       }}
                     >
                       <div class="flex h-16 flex-col p-1">
@@ -497,10 +512,10 @@
                           disabled={isSaving}
                           value={cellValue}
                           onfocus={() => {
-                            hoveredRow = rowIndex;
-                            hoveredCol = colIndex;
+                            focusedRow = rowIndex;
+                            focusedCol = colIndex;
                           }}
-                          onblur={clearHover}
+                          onblur={clearFocusHover}
                           oninput={(event) =>
                             updateDraftCell(
                               rowIndex,
@@ -651,13 +666,13 @@
       <div class="overflow-x-auto">
         <table
           class="w-full min-w-180 table-fixed border-collapse"
-          onmouseleave={clearHover}
+          onmouseleave={clearPointerHover}
         >
           <thead>
             <tr>
               <th
                 class="text-muted-foreground w-9 p-1.5 text-xs font-semibold"
-                onmouseenter={clearHover}
+                onmouseenter={clearPointerHover}
               >
                 <span class="sr-only">Row</span>
               </th>
@@ -671,8 +686,8 @@
                       : "text-muted-foreground",
                   ]}
                   onmouseenter={() => {
-                    hoveredRow = null;
-                    hoveredCol = colIndex;
+                    pointerRow = null;
+                    pointerCol = colIndex;
                   }}
                 >
                   {col}
@@ -692,8 +707,8 @@
                       : "text-muted-foreground",
                   ]}
                   onmouseenter={() => {
-                    hoveredRow = rowIndex;
-                    hoveredCol = null;
+                    pointerRow = rowIndex;
+                    pointerCol = null;
                   }}
                 >
                   {rowLetter}
@@ -729,14 +744,14 @@
                                 : "bg-background text-muted-foreground/60",
                       ]}
                       onmouseenter={() => {
-                        hoveredRow = rowIndex;
-                        hoveredCol = colIndex;
+                        pointerRow = rowIndex;
+                        pointerCol = colIndex;
                       }}
                       onfocus={() => {
-                        hoveredRow = rowIndex;
-                        hoveredCol = colIndex;
+                        focusedRow = rowIndex;
+                        focusedCol = colIndex;
                       }}
-                      onblur={clearHover}
+                      onblur={clearFocusHover}
                       onclick={() => selectCell(isSelected ? null : cellKey)}
                     >
                       <span

@@ -38,8 +38,12 @@
     return `${count} ${count === 1 ? singular : plural}`;
   }
 
-  function navigateTo(id?: string | null, cell?: string | null) {
-    void goto(resolve("/[[id]]/[[cell]]", makeBrowseParams(id, cell)));
+  function navigateTo(
+    id?: string | null,
+    cell?: string | null,
+    options?: { keepFocus?: boolean; noScroll?: boolean }
+  ) {
+    void goto(resolve("/[[id]]/[[cell]]", makeBrowseParams(id, cell)), options);
   }
 
   const database = $derived(db.data);
@@ -389,7 +393,11 @@
           {selectedCellKey}
           {existingOwners}
           existingCategories={database.categories}
-          onSelectCell={(nextCell) => navigateTo(selectedBox.id, nextCell)}
+          onSelectCell={(nextCell) =>
+            navigateTo(selectedBox.id, nextCell, {
+              keepFocus: true,
+              noScroll: true,
+            })}
         />
       </div>
     {/key}
