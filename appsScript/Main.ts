@@ -1,7 +1,11 @@
 import {
   type CreateEntityRequest,
   type CreateEntityResponse,
+  type DeleteEntityRequest,
+  type DeleteEntityResponse,
+  type EntityKind,
   type FreezerDatabase,
+  getEntityDeletionPlan,
   getNextEntityNumber,
   GRID_COLS,
   GRID_ROWS,
@@ -117,6 +121,30 @@ export function updateEntity(
   try {
     const ss = getActiveSpreadsheetOrThrow();
     applyEntityUpdate(ss, request);
+    const database = getDatabase();
+    return { database };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Deletes an entity and all of its descendant rows from the bound spreadsheet,
+ * only if every affected box is empty of content, then returns the refreshed
+ * database.
+ */
+export function deleteEntity(
+  request: DeleteEntityRequest
+): DeleteEntityResponse {
+  if (!request || typeof request !== "object") {
+    throw new Error("Invalid deleteEntity request.");
+  }
+
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30_000);
+  try {
+    const ss = getActiveSpreadsheetOrThrow();
+    applyEntityDelete(ss, request);
     const database = getDatabase();
     return { database };
   } finally {
@@ -665,6 +693,115 @@ function writeChangedTextCells(
     range.setNumberFormat("@");
     range.setValues([run.map((entry) => entry.value)]);
     runStart = runEnd + 1;
+  }
+}
+
+function applyEntityDelete(
+  ss: Spreadsheet,
+  request: DeleteEntityRequest
+): void {
+  const id = (request.id ?? "").trim();
+  if (!id) {
+    throw new Error("Entity ID is required.");
+  }
+
+  const currentDb = getDatabase();
+  assertEntityExistsInDatabase(currentDb, request.kind, id);
+
+  const plan = getEntityDeletionPlan(currentDb, request.kind, id);
+  if (plan.nonEmptyBoxIds.length > 0) {
+    if (request.kind === "box") {
+      throw new Error(
+        "Cannot delete a non-empty box. Clear its contents first."
+      );
+    }
+    const count = plan.nonEmptyBoxIds.length;
+    throw new Error(
+      `Cannot delete ${request.kind} "${id}" because ${count} ` +
+        `${count === 1 ? "box still contains" : "boxes still contain"} ` +
+        "content."
+    );
+  }
+
+  // Delete children before parents so no sheet transiently references a removed
+  // parent row.
+  deleteRowsByIds(ss, "DB_Boxes", plan.boxIds);
+  deleteRowsByIds(ss, "DB_Drawers", plan.drawerIds);
+  deleteRowsByIds(ss, "DB_Racks", plan.rackIds);
+  deleteRowsByIds(ss, "DB_Shelves", plan.shelfIds);
+  deleteRowsByIds(ss, "DB_Freezers", plan.freezerIds);
+  SpreadsheetApp.flush();
+}
+
+function assertEntityExistsInDatabase(
+  database: FreezerDatabase,
+  kind: EntityKind,
+  id: string
+): void {
+  const exists =
+    kind === "freezer"
+      ? database.freezers.some((f) => f.id === id)
+      : kind === "shelf"
+        ? database.shelves.some((s) => s.id === id)
+        : kind === "rack"
+          ? database.racks.some((r) => r.id === id)
+          : kind === "drawer"
+            ? database.drawers.some((d) => d.id === id)
+            : kind === "box"
+              ? database.boxes.some((b) => b.id === id)
+              : false;
+  if (!exists) {
+    throw new Error(`Entity "${id}" (${kind}) was not found.`);
+  }
+}
+
+function deleteRowsByIds(
+  ss: Spreadsheet,
+  sheetName: SheetName,
+  idsToDelete: readonly string[]
+): void {
+  if (idsToDelete.length === 0) return;
+
+  const idSet = new Set(idsToDelete);
+  const sheet = getSheetOrThrow(ss, sheetName);
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = buildHeaderIndex(sheetName, values, ["ID"]);
+  const idCol = getHeaderCol(headers, "ID");
+
+  // Row 1 (index 0) is headers and Row 2 (index 1) is formulas; data starts at
+  // Row 3 (index 2). Never delete Row 1 or Row 2.
+  const rowsToDelete: number[] = [];
+  for (let i = 2; i < values.length; i++) {
+    const rowId = (values[i][idCol] ?? "").trim();
+    if (rowId && idSet.has(rowId)) {
+      rowsToDelete.push(i + 1);
+    }
+  }
+  if (rowsToDelete.length === 0) return;
+
+  // Keep at least one data row slot (row 3) in the sheet so Row 2 open-ended
+  // array formulas referencing row 3 do not collapse to `#REF!`.
+  const remainingRowsAfterDelete = sheet.getMaxRows() - rowsToDelete.length;
+  if (remainingRowsAfterDelete < 3) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), 3 - remainingRowsAfterDelete);
+  }
+
+  // Delete contiguous runs from bottom to top so earlier row numbers never
+  // shift before they are removed.
+  rowsToDelete.sort((a, b) => b - a);
+  let idx = 0;
+  while (idx < rowsToDelete.length) {
+    let endIdx = idx;
+    while (
+      endIdx + 1 < rowsToDelete.length &&
+      rowsToDelete[endIdx + 1] === rowsToDelete[endIdx] - 1
+    ) {
+      endIdx += 1;
+    }
+    const startRow = rowsToDelete[endIdx];
+    const count = endIdx - idx + 1;
+    sheet.deleteRows(startRow, count);
+    idx = endIdx + 1;
   }
 }
 

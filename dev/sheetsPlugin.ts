@@ -12,9 +12,12 @@ import {
   type Box,
   type CreateEntityRequest,
   type CreateEntityResponse,
+  type DeleteEntityRequest,
+  type DeleteEntityResponse,
   type Drawer,
   type Freezer,
   type FreezerDatabase,
+  getEntityDeletionPlan,
   getNextEntityNumber,
   GRID_COLS,
   GRID_ROWS,
@@ -48,6 +51,11 @@ interface DevOverlay {
       grid: string[][];
     }
   >;
+  deletedFreezers: Set<string>;
+  deletedShelves: Set<string>;
+  deletedRacks: Set<string>;
+  deletedDrawers: Set<string>;
+  deletedBoxes: Set<string>;
 }
 
 interface GvizCell {
@@ -85,6 +93,11 @@ export function devSheetsPlugin(): Plugin {
         boxes: [],
         updatedFreezers: new Map(),
         updatedBoxes: new Map(),
+        deletedFreezers: new Set(),
+        deletedShelves: new Set(),
+        deletedRacks: new Set(),
+        deletedDrawers: new Set(),
+        deletedBoxes: new Set(),
       };
 
       async function loadMergedDatabase(): Promise<FreezerDatabase> {
@@ -138,7 +151,11 @@ export function devSheetsPlugin(): Plugin {
       });
 
       server.middlewares.use(DEV_ENTITIES_PATH, async (req, res) => {
-        if (req.method !== "POST" && req.method !== "PUT") {
+        if (
+          req.method !== "POST" &&
+          req.method !== "PUT" &&
+          req.method !== "DELETE"
+        ) {
           res.statusCode = 405;
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(JSON.stringify({ error: "Method not allowed." }));
@@ -160,6 +177,17 @@ export function devSheetsPlugin(): Plugin {
               createdNumber,
               database,
             };
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(JSON.stringify(payload));
+            return;
+          }
+
+          if (req.method === "DELETE") {
+            const request = (await readJsonBody(req)) as DeleteEntityRequest;
+            applyDevDeleteEntity(current, devOverlay, request);
+            const database = mergeDevOverlay(current, devOverlay);
+            const payload: DeleteEntityResponse = { database };
             res.statusCode = 200;
             res.setHeader("Content-Type", "application/json; charset=utf-8");
             res.end(JSON.stringify(payload));
@@ -190,21 +218,23 @@ function mergeDevOverlay(
   overlay: DevOverlay
 ): FreezerDatabase {
   const freezers = dedupeById([...base.freezers, ...overlay.freezers])
+    .filter((freezer) => !overlay.deletedFreezers.has(freezer.id))
     .map((freezer) => {
       const patch = overlay.updatedFreezers.get(freezer.id);
       return patch ? { ...freezer, name: patch.name } : freezer;
     })
     .sort(compareByNumberThenId);
-  const shelves = dedupeById([...base.shelves, ...overlay.shelves]).sort(
-    compareByNumberThenId
-  );
-  const racks = dedupeById([...base.racks, ...overlay.racks]).sort(
-    compareByNumberThenId
-  );
-  const drawers = dedupeById([...base.drawers, ...overlay.drawers]).sort(
-    compareByNumberThenId
-  );
+  const shelves = dedupeById([...base.shelves, ...overlay.shelves])
+    .filter((shelf) => !overlay.deletedShelves.has(shelf.id))
+    .sort(compareByNumberThenId);
+  const racks = dedupeById([...base.racks, ...overlay.racks])
+    .filter((rack) => !overlay.deletedRacks.has(rack.id))
+    .sort(compareByNumberThenId);
+  const drawers = dedupeById([...base.drawers, ...overlay.drawers])
+    .filter((drawer) => !overlay.deletedDrawers.has(drawer.id))
+    .sort(compareByNumberThenId);
   const boxes = dedupeById([...base.boxes, ...overlay.boxes])
+    .filter((box) => !overlay.deletedBoxes.has(box.id))
     .map((box) => {
       const patch = overlay.updatedBoxes.get(box.id);
       return patch ? { ...box, ...patch } : box;
@@ -237,6 +267,8 @@ function applyDevCreateEntity(
         current.freezers.map((f) => f.number)
       );
       const createdId = `F${nextNumber}`;
+      created.deletedFreezers.delete(createdId);
+      created.updatedFreezers.delete(createdId);
       created.freezers.push({
         id: createdId,
         name: (request.name ?? "").trim(),
@@ -256,6 +288,7 @@ function applyDevCreateEntity(
           .map((s) => s.number)
       );
       const createdId = `${freezerId}-S${nextNumber}`;
+      created.deletedShelves.delete(createdId);
       created.shelves.push({ id: createdId, freezerId, number: nextNumber });
       return { createdId, createdNumber: nextNumber };
     }
@@ -269,6 +302,7 @@ function applyDevCreateEntity(
         current.racks.filter((r) => r.shelfId === shelfId).map((r) => r.number)
       );
       const createdId = `${shelfId}-R${nextNumber}`;
+      created.deletedRacks.delete(createdId);
       created.racks.push({ id: createdId, shelfId, number: nextNumber });
       return { createdId, createdNumber: nextNumber };
     }
@@ -282,6 +316,7 @@ function applyDevCreateEntity(
         current.drawers.filter((d) => d.rackId === rackId).map((d) => d.number)
       );
       const createdId = `${rackId}-D${nextNumber}`;
+      created.deletedDrawers.delete(createdId);
       created.drawers.push({ id: createdId, rackId, number: nextNumber });
       return { createdId, createdNumber: nextNumber };
     }
@@ -308,6 +343,8 @@ function applyDevCreateEntity(
             .filter(Boolean)
         )
       ).sort((a, b) => a.localeCompare(b));
+      created.deletedBoxes.delete(createdId);
+      created.updatedBoxes.delete(createdId);
       created.boxes.push({
         id: createdId,
         drawerId,
@@ -387,6 +424,76 @@ function applyDevUpdateEntity(
       throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
     }
   }
+}
+
+function applyDevDeleteEntity(
+  current: FreezerDatabase,
+  overlay: DevOverlay,
+  request: DeleteEntityRequest
+): void {
+  const id = (request.id ?? "").trim();
+  if (!id) throw new Error("Entity ID is required.");
+
+  const exists =
+    request.kind === "freezer"
+      ? current.freezers.some((f) => f.id === id)
+      : request.kind === "shelf"
+        ? current.shelves.some((s) => s.id === id)
+        : request.kind === "rack"
+          ? current.racks.some((r) => r.id === id)
+          : request.kind === "drawer"
+            ? current.drawers.some((d) => d.id === id)
+            : request.kind === "box"
+              ? current.boxes.some((b) => b.id === id)
+              : false;
+  if (!exists) {
+    throw new Error(`Entity "${id}" (${request.kind}) was not found.`);
+  }
+
+  const plan = getEntityDeletionPlan(current, request.kind, id);
+  if (plan.nonEmptyBoxIds.length > 0) {
+    if (request.kind === "box") {
+      throw new Error(
+        "Cannot delete a non-empty box. Clear its contents first."
+      );
+    }
+    const count = plan.nonEmptyBoxIds.length;
+    throw new Error(
+      `Cannot delete ${request.kind} "${id}" because ${count} ` +
+        `${count === 1 ? "box still contains" : "boxes still contain"} ` +
+        "content."
+    );
+  }
+
+  for (const freezerId of plan.freezerIds) {
+    overlay.deletedFreezers.add(freezerId);
+    overlay.updatedFreezers.delete(freezerId);
+  }
+  for (const shelfId of plan.shelfIds) {
+    overlay.deletedShelves.add(shelfId);
+  }
+  for (const rackId of plan.rackIds) {
+    overlay.deletedRacks.add(rackId);
+  }
+  for (const drawerId of plan.drawerIds) {
+    overlay.deletedDrawers.add(drawerId);
+  }
+  for (const boxId of plan.boxIds) {
+    overlay.deletedBoxes.add(boxId);
+    overlay.updatedBoxes.delete(boxId);
+  }
+
+  overlay.freezers = overlay.freezers.filter(
+    (f) => !overlay.deletedFreezers.has(f.id)
+  );
+  overlay.shelves = overlay.shelves.filter(
+    (s) => !overlay.deletedShelves.has(s.id)
+  );
+  overlay.racks = overlay.racks.filter((r) => !overlay.deletedRacks.has(r.id));
+  overlay.drawers = overlay.drawers.filter(
+    (d) => !overlay.deletedDrawers.has(d.id)
+  );
+  overlay.boxes = overlay.boxes.filter((b) => !overlay.deletedBoxes.has(b.id));
 }
 
 function dedupeById<T extends { id: string }>(items: T[]): T[] {

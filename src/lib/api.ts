@@ -1,6 +1,8 @@
 import type {
   CreateEntityRequest,
   CreateEntityResponse,
+  DeleteEntityRequest,
+  DeleteEntityResponse,
   FreezerDatabase,
   UpdateEntityRequest,
   UpdateEntityResponse,
@@ -85,6 +87,35 @@ export async function updateEntity(
   }
 
   return callAppsScript<UpdateEntityResponse>("updateEntity", request);
+}
+
+/**
+ * Deletes an entity and its empty descendants via
+ * `google.script.run.deleteEntity(...)`. During `vite dev`, sends a `DELETE`
+ * to the local in-memory dev middleware instead.
+ */
+export async function deleteEntity(
+  request: DeleteEntityRequest
+): Promise<DeleteEntityResponse> {
+  if (import.meta.env.DEV) {
+    const response = await fetch("/__dev/entities", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    const payload = (await response.json()) as
+      DeleteEntityResponse | { error?: string };
+    if (!response.ok) {
+      const errorMessage =
+        "error" in payload && typeof payload.error === "string"
+          ? payload.error
+          : `Dev server returned HTTP ${response.status}.`;
+      throw new Error(errorMessage);
+    }
+    return payload as DeleteEntityResponse;
+  }
+
+  return callAppsScript<DeleteEntityResponse>("deleteEntity", request);
 }
 
 /**

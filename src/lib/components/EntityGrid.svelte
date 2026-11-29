@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { ChevronRight, Pencil, Plus } from "@lucide/svelte";
+  import { ChevronRight, Pencil, Plus, Trash2 } from "@lucide/svelte";
+
+  import Tooltip from "$components/Tooltip.svelte";
 
   export interface EntityCardItem {
     id: string;
@@ -20,6 +22,10 @@
     onAdd?: () => void;
     editLabel?: string;
     onEdit?: () => void;
+    deleteLabel?: string;
+    canDelete?: boolean;
+    deleteDisabledReason?: string;
+    onDelete?: () => void;
   }
 
   const {
@@ -31,6 +37,10 @@
     onAdd,
     editLabel,
     onEdit,
+    deleteLabel,
+    canDelete = true,
+    deleteDisabledReason,
+    onDelete,
   }: Props = $props();
 </script>
 
@@ -48,6 +58,20 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      {#if deleteLabel && onDelete}
+        <Tooltip text={canDelete ? undefined : deleteDisabledReason}>
+          <button
+            type="button"
+            disabled={!canDelete}
+            class="border-destructive/40 bg-card text-destructive enabled:hover:bg-destructive/10 inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            onclick={onDelete}
+          >
+            <Trash2 />
+            {deleteLabel}
+          </button>
+        </Tooltip>
+      {/if}
+
       {#if editLabel && onEdit}
         <button
           type="button"

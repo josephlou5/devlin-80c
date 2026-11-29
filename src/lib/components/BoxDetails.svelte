@@ -5,6 +5,7 @@
     Pencil,
     Plus,
     Save,
+    Trash2,
     X,
   } from "@lucide/svelte";
   import { cubicOut } from "svelte/easing";
@@ -13,6 +14,7 @@
   import { resolve } from "$app/paths";
   import CategoryChip from "$components/CategoryChip.svelte";
   import ComboboxInput from "$components/ComboboxInput.svelte";
+  import Tooltip from "$components/Tooltip.svelte";
   import { db } from "$lib/database.svelte";
   import { serializeSearchQuery } from "$lib/search";
   import { type Box, GRID_COLS, GRID_ROWS } from "$lib/types";
@@ -24,6 +26,9 @@
     existingOwners?: string[];
     existingCategories?: string[];
     onSelectCell?: (cellKey: string | null) => void;
+    canDelete?: boolean;
+    deleteDisabledReason?: string;
+    onDelete?: () => void;
   }
 
   let {
@@ -32,6 +37,9 @@
     existingOwners = [],
     existingCategories = [],
     onSelectCell,
+    canDelete = true,
+    deleteDisabledReason,
+    onDelete,
   }: Props = $props();
 
   let pointerRow = $state<number | null>(null);
@@ -560,14 +568,32 @@
         </span>
       </div>
 
-      <button
-        type="button"
-        class="border-border bg-background text-foreground hover:bg-accent inline-flex shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-md border px-3 py-1.5 text-sm font-medium transition-colors sm:self-auto"
-        onclick={startEditing}
+      <div
+        class="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto"
       >
-        <Pencil />
-        Edit Box
-      </button>
+        {#if onDelete}
+          <Tooltip text={canDelete ? undefined : deleteDisabledReason}>
+            <button
+              type="button"
+              disabled={!canDelete}
+              class="border-destructive/40 bg-background text-destructive enabled:hover:bg-destructive/10 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              onclick={onDelete}
+            >
+              <Trash2 />
+              Delete Box
+            </button>
+          </Tooltip>
+        {/if}
+
+        <button
+          type="button"
+          class="border-border bg-background text-foreground hover:bg-accent inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors"
+          onclick={startEditing}
+        >
+          <Pencil />
+          Edit Box
+        </button>
+      </div>
     </div>
 
     <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3">

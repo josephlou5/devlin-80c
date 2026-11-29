@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { TriangleAlert } from "@lucide/svelte";
+  import { CircleAlert, LoaderCircle, TriangleAlert } from "@lucide/svelte";
   import { cubicOut } from "svelte/easing";
-  import { fade, scale } from "svelte/transition";
+  import { fade, scale, slide } from "svelte/transition";
 
   interface Props {
     title: string;
     message: string;
     confirmLabel?: string;
+    loadingLabel?: string;
     cancelLabel?: string;
+    isLoading?: boolean;
+    errorMessage?: string | null;
     onConfirm: () => void;
     onCancel: () => void;
   }
@@ -16,7 +19,10 @@
     title,
     message,
     confirmLabel = "Discard changes",
+    loadingLabel = "Working...",
     cancelLabel = "Keep editing",
+    isLoading = false,
+    errorMessage = null,
     onConfirm,
     onCancel,
   }: Props = $props();
@@ -25,7 +31,9 @@
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onCancel();
+      if (!isLoading) {
+        onCancel();
+      }
     }
   }
 </script>
@@ -37,7 +45,7 @@
   class="fixed inset-0 z-60 flex items-center justify-center bg-black/50 p-4"
   role="presentation"
   onclick={(event) => {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && !isLoading) {
       onCancel();
     }
   }}
@@ -77,20 +85,38 @@
       </div>
     </div>
 
+    {#if errorMessage}
+      <div
+        transition:slide={{ duration: 150, easing: cubicOut }}
+        role="alert"
+        class="border-destructive/40 bg-destructive/10 text-destructive mt-4 flex items-start gap-2 rounded-md border p-3 text-sm"
+      >
+        <CircleAlert class="mt-0.5 shrink-0" />
+        <span>{errorMessage}</span>
+      </div>
+    {/if}
+
     <div class="mt-5 flex justify-end gap-2">
       <button
         type="button"
-        class="border-border bg-background text-foreground hover:bg-accent cursor-pointer rounded-md border px-3.5 py-2 text-sm font-medium transition-colors"
+        disabled={isLoading}
+        class="border-border bg-background text-foreground hover:bg-accent cursor-pointer rounded-md border px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
         onclick={onCancel}
       >
         {cancelLabel}
       </button>
       <button
         type="button"
-        class="bg-destructive hover:bg-destructive/90 cursor-pointer rounded-md px-3.5 py-2 text-sm font-medium text-white transition-colors"
+        disabled={isLoading}
+        class="bg-destructive hover:bg-destructive/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50"
         onclick={onConfirm}
       >
-        {confirmLabel}
+        {#if isLoading}
+          <LoaderCircle class="animate-spin" />
+          {loadingLabel}
+        {:else}
+          {confirmLabel}
+        {/if}
       </button>
     </div>
   </div>

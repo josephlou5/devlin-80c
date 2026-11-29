@@ -10,6 +10,7 @@
   import BreadcrumbNav, {
     type BreadcrumbLevel,
   } from "$components/BreadcrumbNav.svelte";
+  import ConfirmDialog from "$components/ConfirmDialog.svelte";
   import EditFreezerDialog from "$components/EditFreezerDialog.svelte";
   import EntityGrid, {
     type EntityCardItem,
@@ -22,13 +23,27 @@
   } from "$lib/navigation.svelte";
   import { getAvailableOwners, summarizeBoxContent } from "$lib/search";
   import {
+    type EntityDeletionPlan,
     type EntityKind,
     type Freezer,
+    getEntityDeletionPlan,
     getNextEntityNumber,
   } from "$lib/types";
 
+  interface DeleteTarget {
+    kind: EntityKind;
+    id: string;
+    label: string;
+    confirmLabel: string;
+    message: string;
+    parentId: string | null;
+  }
+
   let isAddDialogOpen = $state(false);
   let editingFreezer = $state<Freezer | null>(null);
+  let pendingDelete = $state<DeleteTarget | null>(null);
+  let isDeleting = $state(false);
+  let deleteError = $state<string | null>(null);
 
   function formatCount(
     count: number,
@@ -36,6 +51,95 @@
     plural: string
   ): string {
     return `${count} ${count === 1 ? singular : plural}`;
+  }
+
+  function joinList(parts: readonly string[]): string {
+    if (parts.length <= 1) return parts[0] ?? "";
+    if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+    return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+  }
+
+  function buildDeleteDisabledReason(
+    kind: EntityKind,
+    nonEmptyCount: number
+  ): string {
+    if (kind === "box") {
+      return "Cannot delete this box while it still contains content.";
+    }
+    const boxesText =
+      nonEmptyCount === 1
+        ? "1 box still contains"
+        : `${nonEmptyCount} boxes still contain`;
+    return `Cannot delete: ${boxesText} content.`;
+  }
+
+  function buildDeleteMessage(
+    kind: EntityKind,
+    label: string,
+    plan: EntityDeletionPlan
+  ): string {
+    const descendants: string[] = [];
+    if (kind !== "shelf" && plan.shelfIds.length > 0) {
+      descendants.push(formatCount(plan.shelfIds.length, "shelf", "shelves"));
+    }
+    if (kind !== "rack" && plan.rackIds.length > 0) {
+      descendants.push(formatCount(plan.rackIds.length, "rack", "racks"));
+    }
+    if (kind !== "drawer" && plan.drawerIds.length > 0) {
+      descendants.push(formatCount(plan.drawerIds.length, "drawer", "drawers"));
+    }
+    if (kind !== "box" && plan.boxIds.length > 0) {
+      descendants.push(
+        formatCount(plan.boxIds.length, "empty box", "empty boxes")
+      );
+    }
+
+    if (descendants.length > 0) {
+      return (
+        `This will remove ${label} along with ` +
+        `${joinList(descendants)} from the spreadsheet.`
+      );
+    }
+    return `This will remove ${label} from the spreadsheet.`;
+  }
+
+  function requestDelete(
+    kind: EntityKind,
+    id: string,
+    label: string,
+    confirmLabel: string,
+    plan: EntityDeletionPlan,
+    parentId: string | null
+  ) {
+    if (plan.nonEmptyBoxIds.length > 0) return;
+    deleteError = null;
+    pendingDelete = {
+      kind,
+      id,
+      label,
+      confirmLabel,
+      message: buildDeleteMessage(kind, label, plan),
+      parentId,
+    };
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || isDeleting) return;
+    const target = pendingDelete;
+    deleteError = null;
+    isDeleting = true;
+    try {
+      await db.deleteEntity({ kind: target.kind, id: target.id });
+      pendingDelete = null;
+      navigateTo(target.parentId);
+    } catch (error) {
+      deleteError =
+        error instanceof Error
+          ? error.message
+          : String(error ?? "Failed to delete entity.");
+    } finally {
+      isDeleting = false;
+    }
   }
 
   function navigateTo(
@@ -213,6 +317,10 @@
     addLabel: string;
     editLabel?: string;
     onEdit?: () => void;
+    deleteLabel?: string;
+    canDelete?: boolean;
+    deleteDisabledReason?: string;
+    onDelete?: () => void;
     items: EntityCardItem[];
     emptyMessage: string;
     onSelect: (id: string) => void;
@@ -249,6 +357,12 @@
       selectedFreezer.name || `Freezer ${selectedFreezer.number}`;
 
     if (!selectedShelf) {
+      const plan = getEntityDeletionPlan(
+        database,
+        "freezer",
+        selectedFreezer.id
+      );
+      const canDelete = plan.nonEmptyBoxIds.length === 0;
       return {
         kind: "shelf",
         parentId: selectedFreezer.id,
@@ -258,6 +372,20 @@
         addLabel: "Add Shelf",
         editLabel: "Edit Freezer",
         onEdit: () => (editingFreezer = selectedFreezer),
+        deleteLabel: "Delete Freezer",
+        canDelete,
+        deleteDisabledReason: canDelete
+          ? undefined
+          : buildDeleteDisabledReason("freezer", plan.nonEmptyBoxIds.length),
+        onDelete: () =>
+          requestDelete(
+            "freezer",
+            selectedFreezer.id,
+            freezerLabel,
+            "Delete Freezer",
+            plan,
+            null
+          ),
         emptyMessage: "No shelves in this freezer.",
         onSelect: (id) => navigateTo(id),
         items: shelvesForFreezer.map((shelf) => {
@@ -273,14 +401,32 @@
       };
     }
 
+    const shelfLabel = `Shelf ${selectedShelf.number}`;
+
     if (!selectedRack) {
+      const plan = getEntityDeletionPlan(database, "shelf", selectedShelf.id);
+      const canDelete = plan.nonEmptyBoxIds.length === 0;
       return {
         kind: "rack",
         parentId: selectedShelf.id,
-        parentPath: [freezerLabel, `Shelf ${selectedShelf.number}`],
+        parentPath: [freezerLabel, shelfLabel],
         nextNumber: getNextEntityNumber(racksForShelf.map((r) => r.number)),
         title: "Racks",
         addLabel: "Add Rack",
+        deleteLabel: "Delete Shelf",
+        canDelete,
+        deleteDisabledReason: canDelete
+          ? undefined
+          : buildDeleteDisabledReason("shelf", plan.nonEmptyBoxIds.length),
+        onDelete: () =>
+          requestDelete(
+            "shelf",
+            selectedShelf.id,
+            shelfLabel,
+            "Delete Shelf",
+            plan,
+            selectedFreezer.id
+          ),
         emptyMessage: "No racks on this shelf.",
         onSelect: (id) => navigateTo(id),
         items: racksForShelf.map((rack) => {
@@ -296,18 +442,32 @@
       };
     }
 
+    const rackLabel = `Rack ${selectedRack.number}`;
+
     if (!selectedDrawer) {
+      const plan = getEntityDeletionPlan(database, "rack", selectedRack.id);
+      const canDelete = plan.nonEmptyBoxIds.length === 0;
       return {
         kind: "drawer",
         parentId: selectedRack.id,
-        parentPath: [
-          freezerLabel,
-          `Shelf ${selectedShelf.number}`,
-          `Rack ${selectedRack.number}`,
-        ],
+        parentPath: [freezerLabel, shelfLabel, rackLabel],
         nextNumber: getNextEntityNumber(drawersForRack.map((d) => d.number)),
         title: "Drawers",
         addLabel: "Add Drawer",
+        deleteLabel: "Delete Rack",
+        canDelete,
+        deleteDisabledReason: canDelete
+          ? undefined
+          : buildDeleteDisabledReason("rack", plan.nonEmptyBoxIds.length),
+        onDelete: () =>
+          requestDelete(
+            "rack",
+            selectedRack.id,
+            rackLabel,
+            "Delete Rack",
+            plan,
+            selectedShelf.id
+          ),
         emptyMessage: "No drawers in this rack.",
         onSelect: (id) => navigateTo(id),
         items: drawersForRack.map((drawer) => {
@@ -323,18 +483,35 @@
       };
     }
 
+    const drawerLabel = `Drawer ${selectedDrawer.number}`;
+    const drawerPlan = getEntityDeletionPlan(
+      database,
+      "drawer",
+      selectedDrawer.id
+    );
+    const canDeleteDrawer = drawerPlan.nonEmptyBoxIds.length === 0;
+
     return {
       kind: "box",
       parentId: selectedDrawer.id,
-      parentPath: [
-        freezerLabel,
-        `Shelf ${selectedShelf.number}`,
-        `Rack ${selectedRack.number}`,
-        `Drawer ${selectedDrawer.number}`,
-      ],
+      parentPath: [freezerLabel, shelfLabel, rackLabel, drawerLabel],
       nextNumber: getNextEntityNumber(boxesForDrawer.map((b) => b.number)),
       title: "Boxes",
       addLabel: "Add Box",
+      deleteLabel: "Delete Drawer",
+      canDelete: canDeleteDrawer,
+      deleteDisabledReason: canDeleteDrawer
+        ? undefined
+        : buildDeleteDisabledReason("drawer", drawerPlan.nonEmptyBoxIds.length),
+      onDelete: () =>
+        requestDelete(
+          "drawer",
+          selectedDrawer.id,
+          drawerLabel,
+          "Delete Drawer",
+          drawerPlan,
+          selectedRack.id
+        ),
       emptyMessage: "No boxes in this drawer.",
       onSelect: (id) => navigateTo(id),
       items: boxesForDrawer.map((box) => ({
@@ -353,6 +530,28 @@
     };
   });
 
+  const selectedBoxDeletion = $derived.by(() => {
+    if (!database || !selectedBox) return null;
+    const plan = getEntityDeletionPlan(database, "box", selectedBox.id);
+    const canDelete = plan.nonEmptyBoxIds.length === 0;
+    const label = selectedBox.name || `Box ${selectedBox.number}`;
+    return {
+      canDelete,
+      disabledReason: canDelete
+        ? undefined
+        : buildDeleteDisabledReason("box", plan.nonEmptyBoxIds.length),
+      onDelete: () =>
+        requestDelete(
+          "box",
+          selectedBox.id,
+          label,
+          "Delete Box",
+          plan,
+          selectedDrawer?.id ?? null
+        ),
+    };
+  });
+
   const existingOwners = $derived(
     database ? getAvailableOwners(database).owners : []
   );
@@ -362,6 +561,8 @@
     void page.params.id;
     isAddDialogOpen = false;
     editingFreezer = null;
+    pendingDelete = null;
+    deleteError = null;
   });
 </script>
 
@@ -393,6 +594,9 @@
           {selectedCellKey}
           {existingOwners}
           existingCategories={database.categories}
+          canDelete={selectedBoxDeletion?.canDelete ?? false}
+          deleteDisabledReason={selectedBoxDeletion?.disabledReason}
+          onDelete={selectedBoxDeletion?.onDelete}
           onSelectCell={(nextCell) =>
             navigateTo(selectedBox.id, nextCell, {
               keepFocus: true,
@@ -413,6 +617,10 @@
           onAdd={() => (isAddDialogOpen = true)}
           editLabel={currentGrid.editLabel}
           onEdit={currentGrid.onEdit}
+          deleteLabel={currentGrid.deleteLabel}
+          canDelete={currentGrid.canDelete}
+          deleteDisabledReason={currentGrid.deleteDisabledReason}
+          onDelete={currentGrid.onDelete}
         />
       </div>
     {/key}
@@ -440,5 +648,24 @@
         onSaved={() => (editingFreezer = null)}
       />
     {/if}
+  {/if}
+
+  {#if pendingDelete}
+    <ConfirmDialog
+      title={`Delete ${pendingDelete.label}?`}
+      message={pendingDelete.message}
+      confirmLabel={pendingDelete.confirmLabel}
+      loadingLabel="Deleting..."
+      cancelLabel="Cancel"
+      isLoading={isDeleting}
+      errorMessage={deleteError}
+      onConfirm={() => void confirmDelete()}
+      onCancel={() => {
+        if (!isDeleting) {
+          pendingDelete = null;
+          deleteError = null;
+        }
+      }}
+    />
   {/if}
 {/if}

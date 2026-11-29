@@ -1,11 +1,14 @@
 import {
   createEntity as apiCreateEntity,
+  deleteEntity as apiDeleteEntity,
   updateEntity as apiUpdateEntity,
   fetchDatabase,
 } from "$lib/api";
 import type {
   CreateEntityRequest,
   CreateEntityResponse,
+  DeleteEntityRequest,
+  DeleteEntityResponse,
   FreezerDatabase,
   UpdateEntityRequest,
   UpdateEntityResponse,
@@ -51,6 +54,14 @@ class DatabaseStore {
     request: UpdateEntityRequest
   ): Promise<UpdateEntityResponse> {
     const response = await apiUpdateEntity(request);
+    this.data = response.database;
+    return response;
+  }
+
+  async deleteEntity(
+    request: DeleteEntityRequest
+  ): Promise<DeleteEntityResponse> {
+    const response = await apiDeleteEntity(request);
     this.data = response.database;
     return response;
   }
