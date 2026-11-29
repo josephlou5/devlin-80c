@@ -6,6 +6,18 @@ Google Spreadsheet.
 
 ## Development
 
+To query a real spreadsheet during local development without
+`google.script.run`, create a gitignored `.env` file with the ID of a test
+spreadsheet:
+
+```dotenv
+DEV_SPREADSHEET_ID=your_test_spreadsheet_id
+```
+
+The Vite dev server (`dev/sheetsPlugin.ts`) proxies `/__dev/database` to
+Google's `gviz` JSON endpoint during `pnpm dev`. None of this dev middleware or
+`.env` configuration is included in `build/index.html`.
+
 - `pnpm dev`: start the local Vite dev server.
 - `pnpm check`: type-check both the Svelte frontend and `appsScript/`.
 - `pnpm lint`: check Prettier formatting and ESLint rules.
