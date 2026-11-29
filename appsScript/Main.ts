@@ -18,6 +18,8 @@ import {
 type Spreadsheet = GoogleAppsScript.Spreadsheet.Spreadsheet;
 type Sheet = GoogleAppsScript.Spreadsheet.Sheet;
 
+const DARK_MODE_PROPERTY_KEY = "isDarkMode";
+
 interface CellWrite {
   header: string;
   value: string | number;
@@ -25,12 +27,36 @@ interface CellWrite {
 }
 
 /**
- * Serves the single-file Svelte web app built into `build/index.html`.
+ * Serves the single-file Svelte web app built into `build/index.html`,
+ * stamping `class="dark"` onto `<html>` when the user has dark mode saved so
+ * the first paint matches their preference without a theme flash.
  */
 export function doGet(): GoogleAppsScript.HTML.HtmlOutput {
-  return HtmlService.createHtmlOutputFromFile("index")
+  const output = HtmlService.createHtmlOutputFromFile("index");
+  if (readSavedDarkMode()) {
+    output.setContent(
+      output
+        .getContent()
+        .replace('<html lang="en">', '<html lang="en" class="dark">')
+    );
+  }
+  return output
     .setTitle("Devlin Lab -80ºC Freezers")
     .addMetaTag("viewport", "width=device-width, initial-scale=1");
+}
+
+/**
+ * Persists whether the accessing user has dark mode enabled in Apps Script
+ * `UserProperties`.
+ */
+export function setDarkMode(isDark: unknown): void {
+  if (typeof isDark !== "boolean") {
+    throw new Error("Invalid dark mode value. Expected a boolean.");
+  }
+  PropertiesService.getUserProperties().setProperty(
+    DARK_MODE_PROPERTY_KEY,
+    String(isDark)
+  );
 }
 
 /**
@@ -93,6 +119,19 @@ export function updateEntity(
     return { database };
   } finally {
     lock.releaseLock();
+  }
+}
+
+function readSavedDarkMode(): boolean {
+  try {
+    return (
+      PropertiesService.getUserProperties().getProperty(
+        DARK_MODE_PROPERTY_KEY
+      ) === "true"
+    );
+  } catch {
+    // Default to light mode if user properties are unavailable.
+    return false;
   }
 }
 

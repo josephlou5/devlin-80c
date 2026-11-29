@@ -1,7 +1,14 @@
 <script lang="ts">
   import "../app.css";
 
-  import { CircleAlert, FolderTree, RefreshCw, Search } from "@lucide/svelte";
+  import {
+    CircleAlert,
+    FolderTree,
+    Moon,
+    RefreshCw,
+    Search,
+    Sun,
+  } from "@lucide/svelte";
   import { onMount } from "svelte";
 
   import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
@@ -10,6 +17,7 @@
   import ConfirmDialog from "$components/ConfirmDialog.svelte";
   import { db } from "$lib/database.svelte";
   import { navState } from "$lib/navigation.svelte";
+  import { theme } from "$lib/theme.svelte";
   import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
   const { children } = $props();
@@ -117,6 +125,22 @@
         >
           <RefreshCw class={db.isLoading ? "animate-spin" : ""} />
           {db.isLoading ? "Loading..." : "Refresh"}
+        </button>
+
+        <button
+          type="button"
+          aria-label={theme.isDark
+            ? "Switch to light mode"
+            : "Switch to dark mode"}
+          title={theme.isDark ? "Switch to light mode" : "Switch to dark mode"}
+          class="border-border bg-card text-foreground hover:bg-accent inline-flex cursor-pointer items-center justify-center rounded-md border p-2 text-sm transition-colors"
+          onclick={() => theme.toggle()}
+        >
+          {#if theme.isDark}
+            <Sun />
+          {:else}
+            <Moon />
+          {/if}
         </button>
       </div>
     </header>

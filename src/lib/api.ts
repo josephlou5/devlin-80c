@@ -87,6 +87,32 @@ export async function updateEntity(
   return callAppsScript<UpdateEntityResponse>("updateEntity", request);
 }
 
+/**
+ * Returns whether `google.script.run` is available in the current runtime.
+ */
+export function isAppsScriptRuntime(): boolean {
+  // Use `typeof` because bare `google?.script` throws a `ReferenceError`
+  // outside Apps Script where `google` is undeclared.
+  return (
+    !import.meta.env.DEV &&
+    typeof google !== "undefined" &&
+    !!google.script?.run
+  );
+}
+
+/**
+ * Persists whether dark mode is enabled in Apps Script `UserProperties`
+ * without blocking the UI. Ignored outside Apps Script.
+ */
+export function persistDarkMode(isDark: boolean): void {
+  if (!isAppsScriptRuntime()) return;
+
+  const runner = google.script.run.withFailureHandler(() => {}) as unknown as {
+    setDarkMode: (nextDark: boolean) => void;
+  };
+  runner.setDarkMode(isDark);
+}
+
 function callAppsScript<T>(
   functionName: string,
   ...args: unknown[]
