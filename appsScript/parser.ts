@@ -40,6 +40,7 @@ interface ParsedSheetTable {
  */
 export function parseDatabase(
   spreadsheetName: string,
+  spreadsheetUrl: string,
   sheetValues: SheetValues,
   options: ParseDatabaseOptions
 ): FreezerDatabase {
@@ -185,6 +186,7 @@ export function parseDatabase(
 
   return {
     spreadsheetName,
+    spreadsheetUrl,
     categories,
     freezers,
     shelves,

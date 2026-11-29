@@ -71,7 +71,9 @@ export function getDatabase(): FreezerDatabase {
     sheetValues[sheetName] = readDisplayValues(ss, sheetName);
   }
 
-  return parseDatabase(ss.getName(), sheetValues, { skipFormulaRow: true });
+  return parseDatabase(ss.getName(), ss.getUrl(), sheetValues, {
+    skipFormulaRow: true,
+  });
 }
 
 /**

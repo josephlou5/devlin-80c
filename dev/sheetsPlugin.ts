@@ -104,8 +104,13 @@ export function devSheetsPlugin(): Plugin {
           )
         );
         const sheetValues = Object.fromEntries(entries) as SheetValues;
+        const spreadsheetUrl =
+          "https://docs.google.com/spreadsheets/d/" +
+          encodeURIComponent(spreadsheetId) +
+          "/edit";
         const base = parseDatabase(
           `Local dev (${spreadsheetId})`,
+          spreadsheetUrl,
           sheetValues,
           {
             skipFormulaRow: false,
@@ -208,6 +213,7 @@ function mergeDevOverlay(
 
   return {
     spreadsheetName: base.spreadsheetName,
+    spreadsheetUrl: base.spreadsheetUrl,
     categories,
     freezers,
     shelves,

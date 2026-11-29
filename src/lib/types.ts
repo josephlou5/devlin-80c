@@ -39,6 +39,7 @@ export interface Box {
 
 export interface FreezerDatabase {
   spreadsheetName: string;
+  spreadsheetUrl: string;
   categories: string[];
   freezers: Freezer[];
   shelves: Shelf[];

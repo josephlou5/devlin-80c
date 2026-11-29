@@ -1,20 +1,14 @@
 <script lang="ts">
   import "../app.css";
 
-  import {
-    CircleAlert,
-    FolderTree,
-    Moon,
-    RefreshCw,
-    Search,
-    Sun,
-  } from "@lucide/svelte";
+  import { CircleAlert, FolderTree, RefreshCw, Search } from "@lucide/svelte";
   import { onMount } from "svelte";
 
   import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import ConfirmDialog from "$components/ConfirmDialog.svelte";
+  import HeaderMenu from "$components/HeaderMenu.svelte";
   import { db } from "$lib/database.svelte";
   import { navState } from "$lib/navigation.svelte";
   import { theme } from "$lib/theme.svelte";
@@ -76,8 +70,13 @@
           Devlin Lab -80ºC Freezers
         </h1>
         {#if db.data?.spreadsheetName}
-          <p class="text-muted-foreground mt-1 text-sm">
+          <p
+            class="text-muted-foreground mt-1 flex items-center gap-1.5 text-sm"
+          >
             {db.data.spreadsheetName}
+            {#if db.isLoading}
+              <RefreshCw class="animate-spin" aria-label="Refreshing..." />
+            {/if}
           </p>
         {/if}
       </div>
@@ -117,31 +116,13 @@
           <!-- eslint-enable svelte/no-navigation-without-resolve -->
         </nav>
 
-        <button
-          type="button"
-          disabled={db.isLoading}
-          class="border-border bg-card text-foreground hover:bg-accent inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-          onclick={() => unsavedChanges.confirmDiscard(() => void db.load())}
-        >
-          <RefreshCw class={db.isLoading ? "animate-spin" : ""} />
-          {db.isLoading ? "Loading..." : "Refresh"}
-        </button>
-
-        <button
-          type="button"
-          aria-label={theme.isDark
-            ? "Switch to light mode"
-            : "Switch to dark mode"}
-          title={theme.isDark ? "Switch to light mode" : "Switch to dark mode"}
-          class="border-border bg-card text-foreground hover:bg-accent inline-flex cursor-pointer items-center justify-center rounded-md border p-2 text-sm transition-colors"
-          onclick={() => theme.toggle()}
-        >
-          {#if theme.isDark}
-            <Sun />
-          {:else}
-            <Moon />
-          {/if}
-        </button>
+        <HeaderMenu
+          isLoading={db.isLoading}
+          isDark={theme.isDark}
+          spreadsheetUrl={db.data?.spreadsheetUrl}
+          onRefresh={() => unsavedChanges.confirmDiscard(() => void db.load())}
+          onToggleTheme={() => theme.toggle()}
+        />
       </div>
     </header>
 
