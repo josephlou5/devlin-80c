@@ -163,7 +163,7 @@
             query = event.currentTarget.value;
             syncUrlFromState();
           }}
-          class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full rounded-md border px-9 py-2 text-sm focus:ring-2 focus:outline-none"
+          class="border-input bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full rounded-md border px-9 py-2 text-sm focus:ring-2 focus:outline-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
         />
         {#if query}
           <button
