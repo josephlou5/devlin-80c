@@ -50,7 +50,7 @@ export interface FreezerDatabase {
 
 export type EntityKind = "freezer" | "shelf" | "rack" | "drawer" | "box";
 
-export const MAX_AUTO_CREATED_DESCENDANTS = 1_000;
+export const MAX_CREATED_ENTITIES = 1_000;
 
 export interface CreateEntityDescendants {
   shelves?: number;
@@ -69,6 +69,7 @@ export interface NormalizedCreateDescendants {
   totalDrawers: number;
   totalBoxes: number;
   totalDescendants: number;
+  totalItems: number;
 }
 
 export type CreateEntityRequest =
@@ -81,25 +82,25 @@ export type CreateEntityRequest =
   | {
       kind: "shelf";
       freezerId: string;
-      number: number;
+      numbers: number[];
       descendants?: CreateEntityDescendants;
     }
   | {
       kind: "rack";
       shelfId: string;
-      number: number;
+      numbers: number[];
       descendants?: CreateEntityDescendants;
     }
   | {
       kind: "drawer";
       rackId: string;
-      number: number;
+      numbers: number[];
       descendants?: CreateEntityDescendants;
     }
   | {
       kind: "box";
       drawerId: string;
-      number: number;
+      numbers: number[];
       name?: string;
       owner?: string;
       categories?: string[];
@@ -110,8 +111,8 @@ export type CreateEntityRequest =
 export type CreateEntityResponse =
   | {
       ok: true;
-      createdId: string;
-      createdNumber: number;
+      createdIds: string[];
+      createdNumbers: number[];
       database: FreezerDatabase;
     }
   | {
@@ -244,20 +245,66 @@ function parseNonNegativeCount(raw: unknown, label: string): number {
 }
 
 /**
- * Validates and normalizes optional auto-creation counts for descendants of a
- * newly created entity, computing total row counts across all child levels.
+ * Validates a non-empty list of unique positive integer entity numbers for
+ * batch creation and enforces the global batch size limit.
+ */
+export function normalizeRequestedNumbers(
+  rawNumbers: unknown,
+  entityLabel: string
+): number[] {
+  if (!Array.isArray(rawNumbers) || rawNumbers.length === 0) {
+    throw new Error(
+      `At least one ${entityLabel.toLowerCase()} number is required.`
+    );
+  }
+  if (rawNumbers.length > MAX_CREATED_ENTITIES) {
+    const limit = MAX_CREATED_ENTITIES.toLocaleString();
+    throw new Error(
+      `Cannot create ${rawNumbers.length.toLocaleString()} items at once ` +
+        `(limit is ${limit}).`
+    );
+  }
+  const seen = new Set<number>();
+  const normalized: number[] = [];
+  for (const raw of rawNumbers) {
+    if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1) {
+      throw new Error(`${entityLabel} number must be a positive integer.`);
+    }
+    if (seen.has(raw)) {
+      throw new Error(
+        `Duplicate ${entityLabel.toLowerCase()} number ${raw} in request.`
+      );
+    }
+    seen.add(raw);
+    normalized.push(raw);
+  }
+  return normalized;
+}
+
+/**
+ * Validates and normalizes optional auto-creation counts for descendants of
+ * newly created entities, computing total row counts across all levels.
  */
 export function normalizeCreateDescendants(
   kind: EntityKind,
-  raw?: CreateEntityDescendants
+  raw?: CreateEntityDescendants,
+  rootCount = 1
 ): NormalizedCreateDescendants {
+  if (
+    typeof rootCount !== "number" ||
+    !Number.isInteger(rootCount) ||
+    rootCount < 1
+  ) {
+    throw new Error("Count must be a positive integer.");
+  }
+
   const shelves =
     kind === "freezer" ? parseNonNegativeCount(raw?.shelves, "Shelves") : 0;
   const racksPerShelf =
     kind === "shelf" || (kind === "freezer" && shelves > 0)
       ? parseNonNegativeCount(
           raw?.racks,
-          kind === "shelf" ? "Racks" : "Racks per shelf"
+          kind === "shelf" && rootCount === 1 ? "Racks" : "Racks per shelf"
         )
       : 0;
   const drawersPerRack =
@@ -265,7 +312,7 @@ export function normalizeCreateDescendants(
     ((kind === "freezer" || kind === "shelf") && racksPerShelf > 0)
       ? parseNonNegativeCount(
           raw?.drawers,
-          kind === "rack" ? "Drawers" : "Drawers per rack"
+          kind === "rack" && rootCount === 1 ? "Drawers" : "Drawers per rack"
         )
       : 0;
   const boxesPerDrawer =
@@ -274,25 +321,28 @@ export function normalizeCreateDescendants(
       drawersPerRack > 0)
       ? parseNonNegativeCount(
           raw?.boxes,
-          kind === "drawer" ? "Boxes" : "Boxes per drawer"
+          kind === "drawer" && rootCount === 1 ? "Boxes" : "Boxes per drawer"
         )
       : 0;
 
   const totalShelves = shelves;
   const totalRacks =
-    kind === "shelf" ? racksPerShelf : totalShelves * racksPerShelf;
+    kind === "shelf" ? rootCount * racksPerShelf : totalShelves * racksPerShelf;
   const totalDrawers =
-    kind === "rack" ? drawersPerRack : totalRacks * drawersPerRack;
+    kind === "rack" ? rootCount * drawersPerRack : totalRacks * drawersPerRack;
   const totalBoxes =
-    kind === "drawer" ? boxesPerDrawer : totalDrawers * boxesPerDrawer;
+    kind === "drawer"
+      ? rootCount * boxesPerDrawer
+      : totalDrawers * boxesPerDrawer;
   const totalDescendants =
     totalShelves + totalRacks + totalDrawers + totalBoxes;
+  const totalItems = rootCount + totalDescendants;
 
-  if (totalDescendants > MAX_AUTO_CREATED_DESCENDANTS) {
-    const limit = MAX_AUTO_CREATED_DESCENDANTS.toLocaleString();
+  if (totalItems > MAX_CREATED_ENTITIES) {
+    const limit = MAX_CREATED_ENTITIES.toLocaleString();
     throw new Error(
-      `Cannot auto-create ${totalDescendants.toLocaleString()} descendant ` +
-        `items at once (limit is ${limit}).`
+      `Cannot create ${totalItems.toLocaleString()} items at once ` +
+        `(limit is ${limit}).`
     );
   }
 
@@ -306,6 +356,7 @@ export function normalizeCreateDescendants(
     totalDrawers,
     totalBoxes,
     totalDescendants,
+    totalItems,
   };
 }
 
@@ -315,15 +366,66 @@ export function normalizeCreateDescendants(
  * contiguous from `1`, or fills the lowest gap freed by deletion.
  */
 export function getNextEntityNumber(numbers: readonly number[]): number {
+  return getNextEntityNumbers(numbers, 1, 1)[0];
+}
+
+/**
+ * Computes `count` lowest unused positive integers starting at or above
+ * `startNumber`, skipping any numbers already present in `existingNumbers`.
+ */
+export function getNextEntityNumbers(
+  existingNumbers: readonly number[],
+  startNumber: number,
+  count: number
+): number[] {
+  if (count <= 0) return [];
   const used = new Set<number>();
-  for (const num of numbers) {
+  for (const num of existingNumbers) {
     if (Number.isInteger(num) && num >= 1) {
       used.add(num);
     }
   }
-  let candidate = 1;
-  while (used.has(candidate)) {
+  const result: number[] = [];
+  let candidate = Math.max(1, Math.trunc(startNumber));
+  while (result.length < count) {
+    if (!used.has(candidate)) {
+      result.push(candidate);
+    }
     candidate += 1;
   }
-  return candidate;
+  return result;
+}
+
+/**
+ * Formats an ascending list of entity numbers for compact display, collapsing
+ * contiguous runs of 3 or more into hyphenated ranges (e.g. `2, 4-6`).
+ */
+export function formatEntityNumberPreview(numbers: readonly number[]): string {
+  if (numbers.length === 0) return "";
+  const segments: string[] = [];
+  let i = 0;
+  while (i < numbers.length) {
+    const runStart = numbers[i];
+    let runEnd = runStart;
+    while (i + 1 < numbers.length && numbers[i + 1] === runEnd + 1) {
+      i += 1;
+      runEnd = numbers[i];
+    }
+    const runLength = runEnd - runStart + 1;
+    if (runLength >= 3) {
+      segments.push(`${runStart}-${runEnd}`);
+    } else if (runLength === 2) {
+      segments.push(String(runStart), String(runEnd));
+    } else {
+      segments.push(String(runStart));
+    }
+    i += 1;
+  }
+
+  if (segments.length <= 10) {
+    return segments.join(", ");
+  }
+  const head = segments.slice(0, 8).join(", ");
+  const tail = segments[segments.length - 1];
+  return `${head}, ..., ${tail}`;
 }

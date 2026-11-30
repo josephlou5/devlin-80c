@@ -17,6 +17,9 @@
     type CreateEntityDescendants,
     type CreateEntityRequest,
     type EntityKind,
+    formatEntityNumberPreview,
+    getNextEntityNumbers,
+    MAX_CREATED_ENTITIES,
     normalizeCreateDescendants,
     type NormalizedCreateDescendants,
   } from "$lib/types";
@@ -31,18 +34,22 @@
     existingOwners?: string[];
     existingCategories?: string[];
     onClose: () => void;
-    onCreated: (createdId: string) => void;
+    onCreated: (createdIds: string[]) => void;
   }
 
   const ENTITY_LABELS: Record<
     EntityKind,
-    { singular: string; plural: string }
+    { singular: string; plural: string; pluralTitle: string }
   > = {
-    freezer: { singular: "Freezer", plural: "freezers" },
-    shelf: { singular: "Shelf", plural: "shelves" },
-    rack: { singular: "Rack", plural: "racks" },
-    drawer: { singular: "Drawer", plural: "drawers" },
-    box: { singular: "Box", plural: "boxes" },
+    freezer: {
+      singular: "Freezer",
+      plural: "freezers",
+      pluralTitle: "Freezers",
+    },
+    shelf: { singular: "Shelf", plural: "shelves", pluralTitle: "Shelves" },
+    rack: { singular: "Rack", plural: "racks", pluralTitle: "Racks" },
+    drawer: { singular: "Drawer", plural: "drawers", pluralTitle: "Drawers" },
+    box: { singular: "Box", plural: "boxes", pluralTitle: "Boxes" },
   };
 
   const {
@@ -60,6 +67,7 @@
   const initialNumber = untrack(() => nextNumber);
   let numberInput = $state(String(initialNumber));
   let numberInputEl = $state<HTMLInputElement | null>(null);
+  let countInput = $state("1");
   let name = $state("");
   let shelvesInput = $state("");
   let racksInput = $state("");
@@ -76,6 +84,38 @@
   let errorMessage = $state<string | null>(null);
 
   const label = $derived(ENTITY_LABELS[kind]);
+  const supportsMultiple = $derived(kind !== "freezer");
+
+  const parsedCount = $derived.by<number | null>(() => {
+    if (!supportsMultiple) return 1;
+    const trimmed = countInput.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+  });
+
+  const countError = $derived.by<string | null>(() => {
+    if (!supportsMultiple) return null;
+    const trimmed = countInput.trim();
+    if (!trimmed) {
+      return "Count is required.";
+    }
+    if (parsedCount === null) {
+      return "Count must be a positive integer.";
+    }
+    if (parsedCount > MAX_CREATED_ENTITIES) {
+      const limit = MAX_CREATED_ENTITIES.toLocaleString();
+      return (
+        `Cannot create ${parsedCount.toLocaleString()} items at once ` +
+        `(limit is ${limit}).`
+      );
+    }
+    return null;
+  });
+
+  const isMultiple = $derived(
+    supportsMultiple && parsedCount !== null && parsedCount > 1
+  );
 
   const parsedNumber = $derived.by<number | null>(() => {
     const trimmed = numberInput.trim();
@@ -86,16 +126,35 @@
 
   const numberError = $derived.by<string | null>(() => {
     const trimmed = numberInput.trim();
+    const fieldName = isMultiple
+      ? "Starting number"
+      : `${label.singular} number`;
     if (!trimmed) {
-      return `${label.singular} number is required.`;
+      return `${fieldName} is required.`;
     }
     if (parsedNumber === null) {
-      return `${label.singular} number must be a positive integer.`;
+      return `${fieldName} must be a positive integer.`;
     }
-    if (existingNumbers.includes(parsedNumber)) {
+    if (!isMultiple && existingNumbers.includes(parsedNumber)) {
       return `${label.singular} ${parsedNumber} already exists.`;
     }
     return null;
+  });
+
+  const targetNumbers = $derived.by<number[]>(() => {
+    if (parsedNumber === null || parsedCount === null || countError) {
+      return [];
+    }
+    if (!isMultiple) {
+      return numberError ? [] : [parsedNumber];
+    }
+    return getNextEntityNumbers(existingNumbers, parsedNumber, parsedCount);
+  });
+
+  const numbersPreview = $derived.by<string | null>(() => {
+    if (!isMultiple || targetNumbers.length === 0) return null;
+    const formatted = formatEntityNumberPreview(targetNumbers);
+    return `Will create ${label.pluralTitle} ${formatted}.`;
   });
 
   type DescendantKey = "shelves" | "racks" | "drawers" | "boxes";
@@ -173,7 +232,7 @@
       const enabled = kind === "shelf" || parentPositive;
       pushField(
         "racks",
-        kind === "shelf" ? "Racks" : "Racks per shelf",
+        kind === "shelf" && !isMultiple ? "Racks" : "Racks per shelf",
         enabled,
         racksInput,
         parsedRacks
@@ -184,7 +243,7 @@
       const enabled = kind === "rack" || parentPositive;
       pushField(
         "drawers",
-        kind === "rack" ? "Drawers" : "Drawers per rack",
+        kind === "rack" && !isMultiple ? "Drawers" : "Drawers per rack",
         enabled,
         drawersInput,
         parsedDrawers
@@ -194,7 +253,7 @@
     const boxesEnabled = kind === "drawer" || parentPositive;
     pushField(
       "boxes",
-      kind === "drawer" ? "Boxes" : "Boxes per drawer",
+      kind === "drawer" && !isMultiple ? "Boxes" : "Boxes per drawer",
       boxesEnabled,
       boxesInput,
       parsedBoxes
@@ -208,7 +267,7 @@
     error: string | null;
     isLimitError: boolean;
   }>(() => {
-    if (kind === "box") {
+    if (kind === "box" || countError) {
       return { normalized: null, error: null, isLimitError: false };
     }
 
@@ -226,7 +285,7 @@
 
     try {
       return {
-        normalized: normalizeCreateDescendants(kind, counts),
+        normalized: normalizeCreateDescendants(kind, counts, parsedCount ?? 1),
         error: null,
         isLimitError: false,
       };
@@ -274,6 +333,17 @@
       parts.push(formatCount(normalized.totalBoxes, "box", "boxes"));
     }
 
+    if (isMultiple && parsedCount !== null) {
+      const rootPart = formatCount(
+        parsedCount,
+        label.singular.toLowerCase(),
+        label.plural
+      );
+      const allParts = formatList([rootPart, ...parts]);
+      const total = normalized.totalItems.toLocaleString();
+      return `Creates ${allParts} (${total} items total).`;
+    }
+
     const list = formatList(parts);
     if (parts.length > 1) {
       const total = normalized.totalDescendants.toLocaleString();
@@ -317,7 +387,10 @@
   }
 
   function buildRequest(): CreateEntityRequest {
-    if (numberError || parsedNumber === null) {
+    if (countError) {
+      throw new Error(countError);
+    }
+    if (numberError || parsedNumber === null || targetNumbers.length === 0) {
       throw new Error(numberError ?? "Invalid entity number.");
     }
     if (descendantsValidation.error) {
@@ -348,7 +421,7 @@
         return {
           kind: "shelf",
           freezerId: parentId,
-          number: parsedNumber,
+          numbers: targetNumbers,
           descendants,
         };
       case "rack":
@@ -356,7 +429,7 @@
         return {
           kind: "rack",
           shelfId: parentId,
-          number: parsedNumber,
+          numbers: targetNumbers,
           descendants,
         };
       case "drawer":
@@ -364,7 +437,7 @@
         return {
           kind: "drawer",
           rackId: parentId,
-          number: parsedNumber,
+          numbers: targetNumbers,
           descendants,
         };
       case "box": {
@@ -372,7 +445,7 @@
         return {
           kind: "box",
           drawerId: parentId,
-          number: parsedNumber,
+          numbers: targetNumbers,
           name: name.trim() || undefined,
           owner: owner.trim() || undefined,
           categories: selectedCategories,
@@ -409,7 +482,7 @@
         return;
       }
       isSaved = true;
-      onCreated(response.createdId);
+      onCreated(response.createdIds);
     } catch (error) {
       errorMessage =
         error instanceof Error
@@ -429,6 +502,7 @@
   const hasUnsavedChanges = $derived(
     !isSaved &&
       (numberInput.trim() !== String(initialNumber) ||
+        (supportsMultiple && countInput.trim() !== "1") ||
         name.trim().length > 0 ||
         hasActiveDescendantInput ||
         owner.trim().length > 0 ||
@@ -493,7 +567,7 @@
           id="add-entity-dialog-title"
           class="text-foreground text-lg font-semibold tracking-tight"
         >
-          Add {label.singular}
+          Add {isMultiple ? label.pluralTitle : label.singular}
         </h2>
         {#if parentPath.length > 0}
           <p
@@ -533,56 +607,114 @@
       {/if}
 
       <div class="flex flex-col gap-1.5">
-        <label
-          for="add-entity-number"
-          class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
+        <div
+          class={[
+            "grid gap-3",
+            supportsMultiple ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1",
+          ]}
         >
-          {label.singular} Number <span class="text-destructive">*</span>
-        </label>
-        <div class="flex items-center gap-2">
-          <input
-            bind:this={numberInputEl}
-            id="add-entity-number"
-            type="number"
-            min="1"
-            step="1"
-            inputmode="numeric"
-            required
-            disabled={isSubmitting}
-            aria-invalid={Boolean(numberError)}
-            aria-describedby={numberError
-              ? "add-entity-number-error"
-              : undefined}
-            value={numberInput}
-            oninput={(event) => {
-              numberInput = event.currentTarget.value;
-              errorMessage = null;
-            }}
-            class={[
-              "bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-w-0 flex-1 rounded-md border px-3 py-2 text-sm font-medium focus:ring-2 focus:outline-none disabled:opacity-50",
-              numberError ? "border-destructive" : "border-input",
-            ]}
-          />
-          {#if numberError && !existingNumbers.includes(nextNumber)}
-            <button
-              type="button"
-              disabled={isSubmitting}
-              class="border-border bg-background text-foreground hover:bg-accent shrink-0 cursor-pointer rounded-md border px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-              onclick={() => {
-                numberInput = String(nextNumber);
-                errorMessage = null;
-              }}
+          <div class="flex flex-col gap-1.5">
+            <label
+              for="add-entity-number"
+              class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
             >
-              Use {nextNumber}
-            </button>
+              {isMultiple ? "Starting Number" : `${label.singular} Number`}
+              <span class="text-destructive">*</span>
+            </label>
+            <div class="flex items-center gap-2">
+              <input
+                bind:this={numberInputEl}
+                id="add-entity-number"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                required
+                disabled={isSubmitting}
+                aria-invalid={Boolean(numberError)}
+                aria-describedby={numberError
+                  ? "add-entity-number-error"
+                  : undefined}
+                value={numberInput}
+                oninput={(event) => {
+                  numberInput = event.currentTarget.value;
+                  errorMessage = null;
+                }}
+                class={[
+                  "bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring min-w-0 flex-1 rounded-md border px-3 py-2 text-sm font-medium focus:ring-2 focus:outline-none disabled:opacity-50",
+                  numberError ? "border-destructive" : "border-input",
+                ]}
+              />
+              {#if !isMultiple && numberError && !existingNumbers.includes(nextNumber)}
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  class="border-border bg-background text-foreground hover:bg-accent shrink-0 cursor-pointer rounded-md border px-3 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  onclick={() => {
+                    numberInput = String(nextNumber);
+                    errorMessage = null;
+                  }}
+                >
+                  Use {nextNumber}
+                </button>
+              {/if}
+            </div>
+            {#if numberError}
+              <p id="add-entity-number-error" class="text-destructive text-xs">
+                {numberError}
+              </p>
+            {/if}
+          </div>
+
+          {#if supportsMultiple}
+            <div class="flex flex-col gap-1.5">
+              <label
+                for="add-entity-count"
+                class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
+              >
+                Count <span class="text-destructive">*</span>
+              </label>
+              <input
+                id="add-entity-count"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                required
+                disabled={isSubmitting}
+                aria-invalid={Boolean(countError)}
+                aria-describedby={countError
+                  ? "add-entity-count-error"
+                  : undefined}
+                value={countInput}
+                oninput={(event) => {
+                  countInput = event.currentTarget.value;
+                  errorMessage = null;
+                }}
+                class={[
+                  "bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full rounded-md border px-3 py-2 text-sm font-medium focus:ring-2 focus:outline-none disabled:opacity-50",
+                  countError ? "border-destructive" : "border-input",
+                ]}
+              />
+              {#if countError}
+                <p id="add-entity-count-error" class="text-destructive text-xs">
+                  {countError}
+                </p>
+              {/if}
+            </div>
           {/if}
         </div>
-        {#if numberError}
-          <p id="add-entity-number-error" class="text-destructive text-xs">
-            {numberError}
-          </p>
+
+        {#if numbersPreview}
+          <p class="text-muted-foreground text-xs">{numbersPreview}</p>
         {/if}
       </div>
+
+      {#if kind === "box" && isMultiple && parsedCount !== null}
+        <p class="text-muted-foreground text-xs">
+          Details below apply to all {parsedCount.toLocaleString()} boxes.
+        </p>
+      {/if}
 
       {#if kind === "freezer" || kind === "box"}
         <div class="flex flex-col gap-1.5">
@@ -617,7 +749,9 @@
               Auto-Create Contents
             </h3>
             <p class="text-muted-foreground text-xs">
-              Leave blank or 0 to add this {label.singular.toLowerCase()} empty.
+              Leave blank or 0 to add {isMultiple
+                ? `these ${label.plural}`
+                : `this ${label.singular.toLowerCase()}`} empty.
             </p>
           </div>
 
@@ -794,8 +928,9 @@
         <button
           type="submit"
           disabled={isSubmitting ||
-            !!numberError ||
-            !!descendantsValidation.error}
+            Boolean(numberError) ||
+            Boolean(countError) ||
+            Boolean(descendantsValidation.error)}
           class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
         >
           {#if isSubmitting}
@@ -803,7 +938,11 @@
             Adding...
           {:else}
             <Plus />
-            Add {label.singular}
+            {#if isMultiple && parsedCount !== null}
+              Add {parsedCount.toLocaleString()} {label.pluralTitle}
+            {:else}
+              Add {label.singular}
+            {/if}
           {/if}
         </button>
       </div>

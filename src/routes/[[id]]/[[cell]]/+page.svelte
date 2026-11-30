@@ -648,9 +648,11 @@
         {existingOwners}
         existingCategories={database.categories}
         onClose={() => (isAddDialogOpen = false)}
-        onCreated={(createdId) => {
+        onCreated={(createdIds) => {
           isAddDialogOpen = false;
-          navigateTo(createdId);
+          if (createdIds.length === 1) {
+            navigateTo(createdIds[0]);
+          }
         }}
       />
     {/if}

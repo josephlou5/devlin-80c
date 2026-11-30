@@ -16,6 +16,7 @@ import {
   type DeleteEntityResponse,
   type Drawer,
   type EntityKind,
+  formatEntityNumberPreview,
   type Freezer,
   type FreezerDatabase,
   getEntityDeletionPlan,
@@ -23,6 +24,7 @@ import {
   GRID_ROWS,
   normalizeCreateDescendants,
   type NormalizedCreateDescendants,
+  normalizeRequestedNumbers,
   type Rack,
   type Shelf,
   type UpdateEntityRequest,
@@ -184,8 +186,8 @@ export function devSheetsPlugin(): Plugin {
             }
             const payload: CreateEntityResponse = {
               ok: true,
-              createdId: result.createdId,
-              createdNumber: result.createdNumber,
+              createdIds: result.createdIds,
+              createdNumbers: result.createdNumbers,
               database,
             };
             res.statusCode = 200;
@@ -268,7 +270,7 @@ function mergeDevOverlay(
 }
 
 type DevCreateResult =
-  | { ok: true; createdId: string; createdNumber: number }
+  | { ok: true; createdIds: string[]; createdNumbers: number[] }
   | { ok: false; error: string };
 
 function validateDevRequestedNumber(
@@ -283,6 +285,25 @@ function validateDevRequestedNumber(
     throw new Error(`${entityLabel} number must be a positive integer.`);
   }
   return rawNumber;
+}
+
+function formatDevDuplicateNumbersError(
+  singular: string,
+  plural: string,
+  locationClause: string,
+  conflicts: readonly number[]
+): string {
+  if (conflicts.length === 1) {
+    return (
+      `${singular} ${conflicts[0]} already exists${locationClause}. ` +
+      "Choose a different number."
+    );
+  }
+  const preview = formatEntityNumberPreview(conflicts);
+  return (
+    `${plural} ${preview} already exist${locationClause}. ` +
+    "Review the updated numbers and try again."
+  );
 }
 
 function applyDevCreateEntity(
@@ -303,9 +324,9 @@ function applyDevCreateEntity(
       if (current.freezers.some((f) => f.number === requestedNumber)) {
         return {
           ok: false,
-          error:
-            `Freezer ${requestedNumber} already exists. ` +
-            "Choose a different number.",
+          error: formatDevDuplicateNumbersError("Freezer", "Freezers", "", [
+            requestedNumber,
+          ]),
         };
       }
       const createdId = `F${requestedNumber}`;
@@ -316,8 +337,12 @@ function applyDevCreateEntity(
         name: (request.name ?? "").trim(),
         number: requestedNumber,
       });
-      populateDevDescendants(created, "freezer", createdId, descendants);
-      return { ok: true, createdId, createdNumber: requestedNumber };
+      populateDevDescendants(created, "freezer", [createdId], descendants);
+      return {
+        ok: true,
+        createdIds: [createdId],
+        createdNumbers: [requestedNumber],
+      };
     }
 
     case "shelf": {
@@ -325,35 +350,41 @@ function applyDevCreateEntity(
       if (!current.freezers.some((f) => f.id === freezerId)) {
         throw new Error(`Freezer "${freezerId}" was not found.`);
       }
-      const requestedNumber = validateDevRequestedNumber(
-        request.number,
+      const requestedNumbers = normalizeRequestedNumbers(
+        request.numbers,
         "Shelf"
       );
       const descendants = normalizeCreateDescendants(
         "shelf",
-        request.descendants
+        request.descendants,
+        requestedNumbers.length
       );
-      if (
-        current.shelves.some(
-          (s) => s.freezerId === freezerId && s.number === requestedNumber
-        )
-      ) {
+      const existing = new Set(
+        current.shelves
+          .filter((s) => s.freezerId === freezerId)
+          .map((s) => s.number)
+      );
+      const conflicts = requestedNumbers.filter((num) => existing.has(num));
+      if (conflicts.length > 0) {
         return {
           ok: false,
-          error:
-            `Shelf ${requestedNumber} already exists in this freezer. ` +
-            "Choose a different number.",
+          error: formatDevDuplicateNumbersError(
+            "Shelf",
+            "Shelves",
+            " in this freezer",
+            conflicts
+          ),
         };
       }
-      const createdId = `${freezerId}-S${requestedNumber}`;
-      created.deletedShelves.delete(createdId);
-      created.shelves.push({
-        id: createdId,
-        freezerId,
-        number: requestedNumber,
-      });
-      populateDevDescendants(created, "shelf", createdId, descendants);
-      return { ok: true, createdId, createdNumber: requestedNumber };
+      const createdIds: string[] = [];
+      for (const num of requestedNumbers) {
+        const createdId = `${freezerId}-S${num}`;
+        created.deletedShelves.delete(createdId);
+        created.shelves.push({ id: createdId, freezerId, number: num });
+        createdIds.push(createdId);
+      }
+      populateDevDescendants(created, "shelf", createdIds, descendants);
+      return { ok: true, createdIds, createdNumbers: requestedNumbers };
     }
 
     case "rack": {
@@ -361,31 +392,39 @@ function applyDevCreateEntity(
       if (!current.shelves.some((s) => s.id === shelfId)) {
         throw new Error(`Shelf "${shelfId}" was not found.`);
       }
-      const requestedNumber = validateDevRequestedNumber(
-        request.number,
+      const requestedNumbers = normalizeRequestedNumbers(
+        request.numbers,
         "Rack"
       );
       const descendants = normalizeCreateDescendants(
         "rack",
-        request.descendants
+        request.descendants,
+        requestedNumbers.length
       );
-      if (
-        current.racks.some(
-          (r) => r.shelfId === shelfId && r.number === requestedNumber
-        )
-      ) {
+      const existing = new Set(
+        current.racks.filter((r) => r.shelfId === shelfId).map((r) => r.number)
+      );
+      const conflicts = requestedNumbers.filter((num) => existing.has(num));
+      if (conflicts.length > 0) {
         return {
           ok: false,
-          error:
-            `Rack ${requestedNumber} already exists on this shelf. ` +
-            "Choose a different number.",
+          error: formatDevDuplicateNumbersError(
+            "Rack",
+            "Racks",
+            " on this shelf",
+            conflicts
+          ),
         };
       }
-      const createdId = `${shelfId}-R${requestedNumber}`;
-      created.deletedRacks.delete(createdId);
-      created.racks.push({ id: createdId, shelfId, number: requestedNumber });
-      populateDevDescendants(created, "rack", createdId, descendants);
-      return { ok: true, createdId, createdNumber: requestedNumber };
+      const createdIds: string[] = [];
+      for (const num of requestedNumbers) {
+        const createdId = `${shelfId}-R${num}`;
+        created.deletedRacks.delete(createdId);
+        created.racks.push({ id: createdId, shelfId, number: num });
+        createdIds.push(createdId);
+      }
+      populateDevDescendants(created, "rack", createdIds, descendants);
+      return { ok: true, createdIds, createdNumbers: requestedNumbers };
     }
 
     case "drawer": {
@@ -393,31 +432,39 @@ function applyDevCreateEntity(
       if (!current.racks.some((r) => r.id === rackId)) {
         throw new Error(`Rack "${rackId}" was not found.`);
       }
-      const requestedNumber = validateDevRequestedNumber(
-        request.number,
+      const requestedNumbers = normalizeRequestedNumbers(
+        request.numbers,
         "Drawer"
       );
       const descendants = normalizeCreateDescendants(
         "drawer",
-        request.descendants
+        request.descendants,
+        requestedNumbers.length
       );
-      if (
-        current.drawers.some(
-          (d) => d.rackId === rackId && d.number === requestedNumber
-        )
-      ) {
+      const existing = new Set(
+        current.drawers.filter((d) => d.rackId === rackId).map((d) => d.number)
+      );
+      const conflicts = requestedNumbers.filter((num) => existing.has(num));
+      if (conflicts.length > 0) {
         return {
           ok: false,
-          error:
-            `Drawer ${requestedNumber} already exists in this rack. ` +
-            "Choose a different number.",
+          error: formatDevDuplicateNumbersError(
+            "Drawer",
+            "Drawers",
+            " in this rack",
+            conflicts
+          ),
         };
       }
-      const createdId = `${rackId}-D${requestedNumber}`;
-      created.deletedDrawers.delete(createdId);
-      created.drawers.push({ id: createdId, rackId, number: requestedNumber });
-      populateDevDescendants(created, "drawer", createdId, descendants);
-      return { ok: true, createdId, createdNumber: requestedNumber };
+      const createdIds: string[] = [];
+      for (const num of requestedNumbers) {
+        const createdId = `${rackId}-D${num}`;
+        created.deletedDrawers.delete(createdId);
+        created.drawers.push({ id: createdId, rackId, number: num });
+        createdIds.push(createdId);
+      }
+      populateDevDescendants(created, "drawer", createdIds, descendants);
+      return { ok: true, createdIds, createdNumbers: requestedNumbers };
     }
 
     case "box": {
@@ -425,21 +472,31 @@ function applyDevCreateEntity(
       if (!current.drawers.some((d) => d.id === drawerId)) {
         throw new Error(`Drawer "${drawerId}" was not found.`);
       }
-      const requestedNumber = validateDevRequestedNumber(request.number, "Box");
+      const requestedNumbers = normalizeRequestedNumbers(
+        request.numbers,
+        "Box"
+      );
       const owner = (request.owner ?? "").trim();
-      if (
-        current.boxes.some(
-          (b) => b.drawerId === drawerId && b.number === requestedNumber
-        )
-      ) {
+      const boxName = (request.name ?? "").trim();
+      const notes = (request.notes ?? "").trim();
+      const override = (request.override ?? "").trim();
+      const existing = new Set(
+        current.boxes
+          .filter((b) => b.drawerId === drawerId)
+          .map((b) => b.number)
+      );
+      const conflicts = requestedNumbers.filter((num) => existing.has(num));
+      if (conflicts.length > 0) {
         return {
           ok: false,
-          error:
-            `Box ${requestedNumber} already exists in this drawer. ` +
-            "Choose a different number.",
+          error: formatDevDuplicateNumbersError(
+            "Box",
+            "Boxes",
+            " in this drawer",
+            conflicts
+          ),
         };
       }
-      const createdId = `${drawerId}-B${requestedNumber}`;
       const categories = Array.from(
         new Set(
           (request.categories ?? [])
@@ -447,20 +504,25 @@ function applyDevCreateEntity(
             .filter(Boolean)
         )
       ).sort((a, b) => a.localeCompare(b));
-      created.deletedBoxes.delete(createdId);
-      created.updatedBoxes.delete(createdId);
-      created.boxes.push({
-        id: createdId,
-        drawerId,
-        number: requestedNumber,
-        name: (request.name ?? "").trim(),
-        owner,
-        categories,
-        notes: (request.notes ?? "").trim(),
-        override: (request.override ?? "").trim(),
-        grid: GRID_ROWS.map(() => GRID_COLS.map(() => "")),
-      });
-      return { ok: true, createdId, createdNumber: requestedNumber };
+      const createdIds: string[] = [];
+      for (const num of requestedNumbers) {
+        const createdId = `${drawerId}-B${num}`;
+        created.deletedBoxes.delete(createdId);
+        created.updatedBoxes.delete(createdId);
+        created.boxes.push({
+          id: createdId,
+          drawerId,
+          number: num,
+          name: boxName,
+          owner,
+          categories: [...categories],
+          notes,
+          override,
+          grid: GRID_ROWS.map(() => GRID_COLS.map(() => "")),
+        });
+        createdIds.push(createdId);
+      }
+      return { ok: true, createdIds, createdNumbers: requestedNumbers };
     }
 
     default: {
@@ -473,20 +535,22 @@ function applyDevCreateEntity(
 function populateDevDescendants(
   created: DevOverlay,
   rootKind: EntityKind,
-  rootId: string,
+  rootIds: readonly string[],
   descendants: NormalizedCreateDescendants
 ): void {
-  const shelfIds: string[] = rootKind === "shelf" ? [rootId] : [];
+  const shelfIds: string[] = rootKind === "shelf" ? [...rootIds] : [];
   if (rootKind === "freezer" && descendants.shelves > 0) {
-    for (let s = 1; s <= descendants.shelves; s++) {
-      const id = `${rootId}-S${s}`;
-      created.deletedShelves.delete(id);
-      created.shelves.push({ id, freezerId: rootId, number: s });
-      shelfIds.push(id);
+    for (const freezerId of rootIds) {
+      for (let s = 1; s <= descendants.shelves; s++) {
+        const id = `${freezerId}-S${s}`;
+        created.deletedShelves.delete(id);
+        created.shelves.push({ id, freezerId, number: s });
+        shelfIds.push(id);
+      }
     }
   }
 
-  const rackIds: string[] = rootKind === "rack" ? [rootId] : [];
+  const rackIds: string[] = rootKind === "rack" ? [...rootIds] : [];
   if (shelfIds.length > 0 && descendants.racksPerShelf > 0) {
     for (const shelfId of shelfIds) {
       for (let r = 1; r <= descendants.racksPerShelf; r++) {
@@ -498,7 +562,7 @@ function populateDevDescendants(
     }
   }
 
-  const drawerIds: string[] = rootKind === "drawer" ? [rootId] : [];
+  const drawerIds: string[] = rootKind === "drawer" ? [...rootIds] : [];
   if (rackIds.length > 0 && descendants.drawersPerRack > 0) {
     for (const rackId of rackIds) {
       for (let d = 1; d <= descendants.drawersPerRack; d++) {
