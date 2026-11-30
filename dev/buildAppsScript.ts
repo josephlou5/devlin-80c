@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 
 import ts from "typescript";
@@ -6,16 +8,75 @@ import { build, type Plugin } from "vite";
 const BUILT_INDEX_HTML_PATH = "build/index.html";
 
 /**
- * Strips the trailing ES module `export { ... };` block so top-level functions
- * remain plain global declarations in Google Apps Script V8.
+ * Resolves the current VCS commit ID (and repo `/tree/<commit>` URL when the
+ * commit is in `::main`) for stamping generated Apps Script build artifacts.
+ * Uses `jj` when a `.jj/` directory exists at the repo root, falling back to
+ * `git` otherwise.
  */
-function stripExportsPlugin(): Plugin {
+function resolveBuildRevision(): string {
+  if (existsSync(".jj")) {
+    try {
+      const raw = execFileSync(
+        "jj",
+        [
+          "log",
+          "--no-graph",
+          "-r",
+          "exactly(heads(::@ ~ empty()), 1)",
+          "-T",
+          'join("\\n", commit_id.short(12), self.contained_in("::main"), git_web_url())',
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+      ).trim();
+      const [commitId, inMain, rawWebUrl] = raw.split("\n");
+      if (commitId) {
+        const webUrl = rawWebUrl?.replace(/\/+$/, "");
+        if (inMain === "true" && webUrl) {
+          return `${commitId} (${webUrl}/tree/${commitId})`;
+        }
+        return `${commitId} (local)`;
+      }
+    } catch {
+      // Fall back to Git if `jj` fails.
+    }
+  }
+
+  try {
+    const commitId = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (commitId) {
+      const dirty =
+        execFileSync("git", ["status", "--porcelain"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim().length > 0;
+      return dirty ? `${commitId} (dirty)` : commitId;
+    }
+  } catch {
+    // Ignore VCS errors when built outside a repository.
+  }
+
+  return "unknown";
+}
+
+/**
+ * Strips the trailing ES module `export { ... };` block so top-level functions
+ * remain plain global declarations in Google Apps Script V8, and prepends a
+ * header comment with the build commit identifier.
+ */
+function finalizeAppsScriptPlugin(buildRevision: string): Plugin {
   return {
-    name: "strip-apps-script-exports",
+    name: "finalize-apps-script",
     generateBundle(_options, bundle) {
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== "chunk") continue;
-        chunk.code = chunk.code.replace(/\n*export\s*\{[^}]*\};\s*$/, "\n");
+        const withoutExports = chunk.code.replace(
+          /\n*export\s*\{[^}]*\};\s*$/,
+          "\n"
+        );
+        chunk.code = `// Build commit: ${buildRevision}\n${withoutExports}`;
       }
     },
   };
@@ -127,9 +188,13 @@ function rewriteSubtreeForAppsScript(
 
 /**
  * Post-processes inline `<script>` blocks in `build/index.html` so Apps
- * Script's `HtmlService` cannot truncate code containing `//` or `/*`.
+ * Script's `HtmlService` cannot truncate code containing `//` or `/*`, and
+ * stamps the build commit comment immediately after `<!doctype html>`.
  */
-async function sanitizeBuiltHtmlForAppsScript(htmlPath: string): Promise<void> {
+async function sanitizeBuiltHtmlForAppsScript(
+  htmlPath: string,
+  buildRevision: string
+): Promise<void> {
   const html = await readFile(htmlPath, "utf8");
   let scriptCount = 0;
 
@@ -161,12 +226,19 @@ async function sanitizeBuiltHtmlForAppsScript(htmlPath: string): Promise<void> {
     throw new Error(`No inline <script> tags found in ${htmlPath}.`);
   }
 
-  await writeFile(htmlPath, sanitized, "utf8");
+  const versionComment = `<!-- Build commit: ${buildRevision} -->`;
+  const stamped = /^<!doctype html>\s*/i.test(sanitized)
+    ? sanitized.replace(/^(<!doctype html>)/i, `$1\n${versionComment}`)
+    : `${versionComment}\n${sanitized}`;
+
+  await writeFile(htmlPath, stamped, "utf8");
 }
+
+const buildRevision = resolveBuildRevision();
 
 await build({
   configFile: false,
-  plugins: [stripExportsPlugin()],
+  plugins: [finalizeAppsScriptPlugin(buildRevision)],
   build: {
     outDir: "build",
     emptyOutDir: false,
@@ -180,4 +252,5 @@ await build({
   },
 });
 
-await sanitizeBuiltHtmlForAppsScript(BUILT_INDEX_HTML_PATH);
+await sanitizeBuiltHtmlForAppsScript(BUILT_INDEX_HTML_PATH, buildRevision);
+console.log(`Stamped build commit: ${buildRevision}`);
