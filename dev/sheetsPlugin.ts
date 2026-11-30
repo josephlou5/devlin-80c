@@ -15,11 +15,14 @@ import {
   type DeleteEntityRequest,
   type DeleteEntityResponse,
   type Drawer,
+  type EntityKind,
   type Freezer,
   type FreezerDatabase,
   getEntityDeletionPlan,
   GRID_COLS,
   GRID_ROWS,
+  normalizeCreateDescendants,
+  type NormalizedCreateDescendants,
   type Rack,
   type Shelf,
   type UpdateEntityRequest,
@@ -293,6 +296,10 @@ function applyDevCreateEntity(
         request.number,
         "Freezer"
       );
+      const descendants = normalizeCreateDescendants(
+        "freezer",
+        request.descendants
+      );
       if (current.freezers.some((f) => f.number === requestedNumber)) {
         return {
           ok: false,
@@ -309,6 +316,7 @@ function applyDevCreateEntity(
         name: (request.name ?? "").trim(),
         number: requestedNumber,
       });
+      populateDevDescendants(created, "freezer", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -320,6 +328,10 @@ function applyDevCreateEntity(
       const requestedNumber = validateDevRequestedNumber(
         request.number,
         "Shelf"
+      );
+      const descendants = normalizeCreateDescendants(
+        "shelf",
+        request.descendants
       );
       if (
         current.shelves.some(
@@ -340,6 +352,7 @@ function applyDevCreateEntity(
         freezerId,
         number: requestedNumber,
       });
+      populateDevDescendants(created, "shelf", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -351,6 +364,10 @@ function applyDevCreateEntity(
       const requestedNumber = validateDevRequestedNumber(
         request.number,
         "Rack"
+      );
+      const descendants = normalizeCreateDescendants(
+        "rack",
+        request.descendants
       );
       if (
         current.racks.some(
@@ -367,6 +384,7 @@ function applyDevCreateEntity(
       const createdId = `${shelfId}-R${requestedNumber}`;
       created.deletedRacks.delete(createdId);
       created.racks.push({ id: createdId, shelfId, number: requestedNumber });
+      populateDevDescendants(created, "rack", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -378,6 +396,10 @@ function applyDevCreateEntity(
       const requestedNumber = validateDevRequestedNumber(
         request.number,
         "Drawer"
+      );
+      const descendants = normalizeCreateDescendants(
+        "drawer",
+        request.descendants
       );
       if (
         current.drawers.some(
@@ -394,6 +416,7 @@ function applyDevCreateEntity(
       const createdId = `${rackId}-D${requestedNumber}`;
       created.deletedDrawers.delete(createdId);
       created.drawers.push({ id: createdId, rackId, number: requestedNumber });
+      populateDevDescendants(created, "drawer", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -443,6 +466,68 @@ function applyDevCreateEntity(
     default: {
       const exhaustiveCheck: never = request;
       throw new Error(`Unsupported entity kind: ${String(exhaustiveCheck)}`);
+    }
+  }
+}
+
+function populateDevDescendants(
+  created: DevOverlay,
+  rootKind: EntityKind,
+  rootId: string,
+  descendants: NormalizedCreateDescendants
+): void {
+  const shelfIds: string[] = rootKind === "shelf" ? [rootId] : [];
+  if (rootKind === "freezer" && descendants.shelves > 0) {
+    for (let s = 1; s <= descendants.shelves; s++) {
+      const id = `${rootId}-S${s}`;
+      created.deletedShelves.delete(id);
+      created.shelves.push({ id, freezerId: rootId, number: s });
+      shelfIds.push(id);
+    }
+  }
+
+  const rackIds: string[] = rootKind === "rack" ? [rootId] : [];
+  if (shelfIds.length > 0 && descendants.racksPerShelf > 0) {
+    for (const shelfId of shelfIds) {
+      for (let r = 1; r <= descendants.racksPerShelf; r++) {
+        const id = `${shelfId}-R${r}`;
+        created.deletedRacks.delete(id);
+        created.racks.push({ id, shelfId, number: r });
+        rackIds.push(id);
+      }
+    }
+  }
+
+  const drawerIds: string[] = rootKind === "drawer" ? [rootId] : [];
+  if (rackIds.length > 0 && descendants.drawersPerRack > 0) {
+    for (const rackId of rackIds) {
+      for (let d = 1; d <= descendants.drawersPerRack; d++) {
+        const id = `${rackId}-D${d}`;
+        created.deletedDrawers.delete(id);
+        created.drawers.push({ id, rackId, number: d });
+        drawerIds.push(id);
+      }
+    }
+  }
+
+  if (drawerIds.length > 0 && descendants.boxesPerDrawer > 0) {
+    for (const drawerId of drawerIds) {
+      for (let b = 1; b <= descendants.boxesPerDrawer; b++) {
+        const id = `${drawerId}-B${b}`;
+        created.deletedBoxes.delete(id);
+        created.updatedBoxes.delete(id);
+        created.boxes.push({
+          id,
+          drawerId,
+          number: b,
+          name: "",
+          owner: "",
+          categories: [],
+          notes: "",
+          override: "",
+          grid: GRID_ROWS.map(() => GRID_COLS.map(() => "")),
+        });
+      }
     }
   }
 }

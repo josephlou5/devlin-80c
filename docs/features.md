@@ -51,9 +51,12 @@ and uses the bound spreadsheet as its relational database (see
 - **Entity creation at every level**: Add Freezers, Shelves, Racks, Drawers, or
   Boxes with user-chosen positive integer numbers. The form defaults to the
   lowest unused number (reusing gaps freed by deletions) and validates
-  uniqueness both client-side and under a document lock on the server. If
-  another user claims the same number concurrently, the rejection refreshes
-  available numbers while keeping entered form values intact.
+  uniqueness both client-side and under a document lock on the server. When
+  adding any container (Freezer, Shelf, Rack, or Drawer), optional descendant
+  counts can automatically populate nested Shelves, Racks, Drawers, and empty
+  Boxes in batched writes. If another user claims the same number concurrently,
+  the rejection refreshes available numbers while keeping entered form values
+  intact.
 - **Freezer editing**: Rename freezers from either the Freezers overview or
   inside a freezer's Shelves view.
 - **Safe cascading deletion**: Any entity from Freezer down to Box can be

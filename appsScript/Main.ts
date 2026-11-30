@@ -8,6 +8,8 @@ import {
   getEntityDeletionPlan,
   GRID_COLS,
   GRID_ROWS,
+  normalizeCreateDescendants,
+  type NormalizedCreateDescendants,
   type UpdateEntityRequest,
   type UpdateEntityResponse,
 } from "../src/lib/types.ts";
@@ -200,6 +202,10 @@ function writeNewEntityRow(
         request.number,
         "Freezer"
       );
+      const descendants = normalizeCreateDescendants(
+        "freezer",
+        request.descendants
+      );
       const sheet = getSheetOrThrow(ss, "DB_Freezers");
       const values = sheet.getDataRange().getDisplayValues();
       const headers = buildHeaderIndex("DB_Freezers", values, [
@@ -220,14 +226,15 @@ function writeNewEntityRow(
         { header: "Freezer Name", value: (request.name ?? "").trim() },
         { header: "Freezer Number", value: requestedNumber },
       ];
-      const createdId = appendEntityRow(
+      const [createdId] = appendEntityRows(
         sheet,
         "DB_Freezers",
         values,
         headers,
         [getHeaderCol(headers, "ID"), numberCol],
-        writes
+        [writes]
       );
+      populateDescendants(ss, "freezer", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -235,6 +242,10 @@ function writeNewEntityRow(
       const freezerId = (request.freezerId ?? "").trim();
       assertParentExists(ss, "DB_Freezers", freezerId, "Freezer");
       const requestedNumber = validateRequestedNumber(request.number, "Shelf");
+      const descendants = normalizeCreateDescendants(
+        "shelf",
+        request.descendants
+      );
 
       const sheet = getSheetOrThrow(ss, "DB_Shelves");
       const values = sheet.getDataRange().getDisplayValues();
@@ -262,14 +273,15 @@ function writeNewEntityRow(
         { header: "Freezer ID", value: freezerId },
         { header: "Shelf Number", value: requestedNumber },
       ];
-      const createdId = appendEntityRow(
+      const [createdId] = appendEntityRows(
         sheet,
         "DB_Shelves",
         values,
         headers,
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
-        writes
+        [writes]
       );
+      populateDescendants(ss, "shelf", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -277,6 +289,10 @@ function writeNewEntityRow(
       const shelfId = (request.shelfId ?? "").trim();
       assertParentExists(ss, "DB_Shelves", shelfId, "Shelf");
       const requestedNumber = validateRequestedNumber(request.number, "Rack");
+      const descendants = normalizeCreateDescendants(
+        "rack",
+        request.descendants
+      );
 
       const sheet = getSheetOrThrow(ss, "DB_Racks");
       const values = sheet.getDataRange().getDisplayValues();
@@ -304,14 +320,15 @@ function writeNewEntityRow(
         { header: "Shelf ID", value: shelfId },
         { header: "Rack Number", value: requestedNumber },
       ];
-      const createdId = appendEntityRow(
+      const [createdId] = appendEntityRows(
         sheet,
         "DB_Racks",
         values,
         headers,
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
-        writes
+        [writes]
       );
+      populateDescendants(ss, "rack", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -319,6 +336,10 @@ function writeNewEntityRow(
       const rackId = (request.rackId ?? "").trim();
       assertParentExists(ss, "DB_Racks", rackId, "Rack");
       const requestedNumber = validateRequestedNumber(request.number, "Drawer");
+      const descendants = normalizeCreateDescendants(
+        "drawer",
+        request.descendants
+      );
 
       const sheet = getSheetOrThrow(ss, "DB_Drawers");
       const values = sheet.getDataRange().getDisplayValues();
@@ -346,14 +367,15 @@ function writeNewEntityRow(
         { header: "Rack ID", value: rackId },
         { header: "Drawer Number", value: requestedNumber },
       ];
-      const createdId = appendEntityRow(
+      const [createdId] = appendEntityRows(
         sheet,
         "DB_Drawers",
         values,
         headers,
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
-        writes
+        [writes]
       );
+      populateDescendants(ss, "drawer", createdId, descendants);
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
 
@@ -401,13 +423,13 @@ function writeNewEntityRow(
         { header: "Notes", value: (request.notes ?? "").trim() },
         { header: "Override", value: (request.override ?? "").trim() },
       ];
-      const createdId = appendEntityRow(
+      const [createdId] = appendEntityRows(
         sheet,
         "DB_Boxes",
         values,
         headers,
         [getHeaderCol(headers, "ID"), parentCol, numberCol],
-        writes
+        [writes]
       );
       return { ok: true, createdId, createdNumber: requestedNumber };
     }
@@ -541,40 +563,173 @@ function findNextAppendRow(
   return lastDataRowIndex + 2;
 }
 
-function appendEntityRow(
+function populateDescendants(
+  ss: Spreadsheet,
+  rootKind: EntityKind,
+  rootId: string,
+  descendants: NormalizedCreateDescendants
+): void {
+  let shelfIds = rootKind === "shelf" ? [rootId] : [];
+  if (rootKind === "freezer" && descendants.shelves > 0) {
+    shelfIds = appendChildNumberRows(
+      ss,
+      "DB_Shelves",
+      "Freezer ID",
+      "Shelf Number",
+      [rootId],
+      descendants.shelves
+    );
+  }
+
+  let rackIds = rootKind === "rack" ? [rootId] : [];
+  if (shelfIds.length > 0 && descendants.racksPerShelf > 0) {
+    rackIds = appendChildNumberRows(
+      ss,
+      "DB_Racks",
+      "Shelf ID",
+      "Rack Number",
+      shelfIds,
+      descendants.racksPerShelf
+    );
+  }
+
+  let drawerIds = rootKind === "drawer" ? [rootId] : [];
+  if (rackIds.length > 0 && descendants.drawersPerRack > 0) {
+    drawerIds = appendChildNumberRows(
+      ss,
+      "DB_Drawers",
+      "Rack ID",
+      "Drawer Number",
+      rackIds,
+      descendants.drawersPerRack
+    );
+  }
+
+  if (drawerIds.length > 0 && descendants.boxesPerDrawer > 0) {
+    appendChildNumberRows(
+      ss,
+      "DB_Boxes",
+      "Drawer ID",
+      "Box Number",
+      drawerIds,
+      descendants.boxesPerDrawer
+    );
+  }
+}
+
+function appendChildNumberRows(
+  ss: Spreadsheet,
+  sheetName: SheetName,
+  parentHeader: string,
+  numberHeader: string,
+  parentIds: readonly string[],
+  countPerParent: number
+): string[] {
+  if (parentIds.length === 0 || countPerParent <= 0) return [];
+
+  const sheet = getSheetOrThrow(ss, sheetName);
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = buildHeaderIndex(sheetName, values, [
+    "ID",
+    parentHeader,
+    numberHeader,
+  ]);
+  const parentCol = getHeaderCol(headers, parentHeader);
+  const numberCol = getHeaderCol(headers, numberHeader);
+
+  const rows: CellWrite[][] = [];
+  for (const parentId of parentIds) {
+    for (let num = 1; num <= countPerParent; num++) {
+      rows.push([
+        { header: parentHeader, value: parentId },
+        { header: numberHeader, value: num },
+      ]);
+    }
+  }
+
+  return appendEntityRows(
+    sheet,
+    sheetName,
+    values,
+    headers,
+    [getHeaderCol(headers, "ID"), parentCol, numberCol],
+    rows
+  );
+}
+
+/**
+ * Appends one or more entity rows to `sheet`, batching contiguous writable
+ * columns into `setValues` calls while leaving formula (`ID`) and extra columns
+ * untouched, then returns all formula-generated `ID` values.
+ */
+function appendEntityRows(
   sheet: Sheet,
   sheetName: SheetName,
   values: string[][],
   headers: Map<string, number>,
   trackedCols: readonly number[],
-  writes: readonly CellWrite[]
-): string {
-  const targetRow = findNextAppendRow(values, trackedCols);
+  rows: ReadonlyArray<readonly CellWrite[]>
+): string[] {
+  if (rows.length === 0) return [];
+
+  const startRow = findNextAppendRow(values, trackedCols);
+  const lastRow = startRow + rows.length - 1;
   const maxRows = sheet.getMaxRows();
-  if (targetRow > maxRows) {
-    sheet.insertRowsAfter(maxRows, targetRow - maxRows);
+  if (lastRow > maxRows) {
+    sheet.insertRowsAfter(maxRows, lastRow - maxRows);
   }
 
-  for (const write of writes) {
-    if (write.value === "") continue;
-    const col = getHeaderCol(headers, write.header);
-    sheet.getRange(targetRow, col + 1).setValue(write.value);
+  const writableCols = new Set<number>();
+  const rowMaps = rows.map((row) => {
+    const map = new Map<number, string | number>();
+    for (const write of row) {
+      if (write.value === "") continue;
+      const col = getHeaderCol(headers, write.header);
+      writableCols.add(col);
+      map.set(col, write.value);
+    }
+    return map;
+  });
+
+  const sortedCols = Array.from(writableCols).sort((a, b) => a - b);
+  let runStart = 0;
+  while (runStart < sortedCols.length) {
+    let runEnd = runStart;
+    while (
+      runEnd + 1 < sortedCols.length &&
+      sortedCols[runEnd + 1] === sortedCols[runEnd] + 1
+    ) {
+      runEnd += 1;
+    }
+    const runCols = sortedCols.slice(runStart, runEnd + 1);
+    const startCol = runCols[0] + 1;
+    const matrix = rowMaps.map((rowMap) =>
+      runCols.map((col) => rowMap.get(col) ?? "")
+    );
+    sheet
+      .getRange(startRow, startCol, rows.length, runCols.length)
+      .setValues(matrix);
+    runStart = runEnd + 1;
   }
 
   SpreadsheetApp.flush();
 
   const idCol = getHeaderCol(headers, "ID");
-  const createdId = sheet
-    .getRange(targetRow, idCol + 1)
-    .getDisplayValue()
-    .trim();
-  if (!createdId) {
-    throw new Error(
-      `Row ${targetRow} was added to "${sheetName}", ` +
-        'but its formula-generated "ID" cell stayed empty.'
-    );
+  const idValues = sheet
+    .getRange(startRow, idCol + 1, rows.length, 1)
+    .getDisplayValues();
+  const createdIds: string[] = [];
+  for (let i = 0; i < idValues.length; i++) {
+    const createdId = (idValues[i][0] ?? "").trim();
+    if (!createdId) {
+      throw new Error(
+        `Row ${startRow + i} was added to "${sheetName}", ` +
+          'but its formula-generated "ID" cell stayed empty.'
+      );
+    }
+    createdIds.push(createdId);
   }
-  return createdId;
+  return createdIds;
 }
 
 function normalizeCategories(categories: readonly string[]): string[] {

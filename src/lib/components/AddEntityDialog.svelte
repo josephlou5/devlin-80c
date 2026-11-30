@@ -13,7 +13,13 @@
   import CategoryChip from "$components/CategoryChip.svelte";
   import ComboboxInput from "$components/ComboboxInput.svelte";
   import { db } from "$lib/database.svelte";
-  import type { CreateEntityRequest, EntityKind } from "$lib/types";
+  import {
+    type CreateEntityDescendants,
+    type CreateEntityRequest,
+    type EntityKind,
+    normalizeCreateDescendants,
+    type NormalizedCreateDescendants,
+  } from "$lib/types";
   import { unsavedChanges } from "$lib/unsavedChanges.svelte";
 
   interface Props {
@@ -55,6 +61,10 @@
   let numberInput = $state(String(initialNumber));
   let numberInputEl = $state<HTMLInputElement | null>(null);
   let name = $state("");
+  let shelvesInput = $state("");
+  let racksInput = $state("");
+  let drawersInput = $state("");
+  let boxesInput = $state("");
   let owner = $state("");
   let selectedCategories = $state<string[]>([]);
   let customCategories = $state<string[]>([]);
@@ -86,6 +96,190 @@
       return `${label.singular} ${parsedNumber} already exists.`;
     }
     return null;
+  });
+
+  type DescendantKey = "shelves" | "racks" | "drawers" | "boxes";
+
+  interface DescendantField {
+    key: DescendantKey;
+    label: string;
+    enabled: boolean;
+    value: string;
+    parsed: number | null;
+    error: string | null;
+  }
+
+  function parseDescendantInput(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (trimmed === "") return 0;
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  }
+
+  function setDescendantInput(key: DescendantKey, value: string) {
+    switch (key) {
+      case "shelves":
+        shelvesInput = value;
+        break;
+      case "racks":
+        racksInput = value;
+        break;
+      case "drawers":
+        drawersInput = value;
+        break;
+      case "boxes":
+        boxesInput = value;
+        break;
+    }
+    errorMessage = null;
+  }
+
+  const descendantFields = $derived.by<DescendantField[]>(() => {
+    if (kind === "box") return [];
+
+    const fields: DescendantField[] = [];
+    const parsedShelves = parseDescendantInput(shelvesInput);
+    const parsedRacks = parseDescendantInput(racksInput);
+    const parsedDrawers = parseDescendantInput(drawersInput);
+    const parsedBoxes = parseDescendantInput(boxesInput);
+
+    const pushField = (
+      key: DescendantKey,
+      fieldLabel: string,
+      enabled: boolean,
+      value: string,
+      parsed: number | null
+    ) => {
+      fields.push({
+        key,
+        label: fieldLabel,
+        enabled,
+        value,
+        parsed,
+        error:
+          enabled && parsed === null
+            ? `${fieldLabel} must be a non-negative integer.`
+            : null,
+      });
+    };
+
+    let parentPositive = true;
+    if (kind === "freezer") {
+      pushField("shelves", "Shelves", true, shelvesInput, parsedShelves);
+      parentPositive = (parsedShelves ?? 0) > 0;
+    }
+    if (kind === "freezer" || kind === "shelf") {
+      const enabled = kind === "shelf" || parentPositive;
+      pushField(
+        "racks",
+        kind === "shelf" ? "Racks" : "Racks per shelf",
+        enabled,
+        racksInput,
+        parsedRacks
+      );
+      parentPositive = enabled && (parsedRacks ?? 0) > 0;
+    }
+    if (kind === "freezer" || kind === "shelf" || kind === "rack") {
+      const enabled = kind === "rack" || parentPositive;
+      pushField(
+        "drawers",
+        kind === "rack" ? "Drawers" : "Drawers per rack",
+        enabled,
+        drawersInput,
+        parsedDrawers
+      );
+      parentPositive = enabled && (parsedDrawers ?? 0) > 0;
+    }
+    const boxesEnabled = kind === "drawer" || parentPositive;
+    pushField(
+      "boxes",
+      kind === "drawer" ? "Boxes" : "Boxes per drawer",
+      boxesEnabled,
+      boxesInput,
+      parsedBoxes
+    );
+
+    return fields;
+  });
+
+  const descendantsValidation = $derived.by<{
+    normalized: NormalizedCreateDescendants | null;
+    error: string | null;
+    isLimitError: boolean;
+  }>(() => {
+    if (kind === "box") {
+      return { normalized: null, error: null, isLimitError: false };
+    }
+
+    const fieldError = descendantFields.find((field) => field.error)?.error;
+    if (fieldError) {
+      return { normalized: null, error: fieldError, isLimitError: false };
+    }
+
+    const counts: CreateEntityDescendants = {};
+    for (const field of descendantFields) {
+      if (field.enabled && field.parsed !== null) {
+        counts[field.key] = field.parsed;
+      }
+    }
+
+    try {
+      return {
+        normalized: normalizeCreateDescendants(kind, counts),
+        error: null,
+        isLimitError: false,
+      };
+    } catch (error) {
+      return {
+        normalized: null,
+        error:
+          error instanceof Error
+            ? error.message
+            : String(error ?? "Invalid descendant counts."),
+        isLimitError: true,
+      };
+    }
+  });
+
+  function formatCount(
+    count: number,
+    singular: string,
+    plural: string
+  ): string {
+    return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
+  }
+
+  function formatList(items: string[]): string {
+    if (items.length <= 1) return items[0] ?? "";
+    if (items.length === 2) return `${items[0]} and ${items[1]}`;
+    return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+  }
+
+  const descendantsSummary = $derived.by<string | null>(() => {
+    const normalized = descendantsValidation.normalized;
+    if (!normalized || normalized.totalDescendants === 0) return null;
+
+    const parts: string[] = [];
+    if (normalized.totalShelves > 0) {
+      parts.push(formatCount(normalized.totalShelves, "shelf", "shelves"));
+    }
+    if (normalized.totalRacks > 0) {
+      parts.push(formatCount(normalized.totalRacks, "rack", "racks"));
+    }
+    if (normalized.totalDrawers > 0) {
+      parts.push(formatCount(normalized.totalDrawers, "drawer", "drawers"));
+    }
+    if (normalized.totalBoxes > 0) {
+      parts.push(formatCount(normalized.totalBoxes, "box", "boxes"));
+    }
+
+    const list = formatList(parts);
+    if (parts.length > 1) {
+      const total = normalized.totalDescendants.toLocaleString();
+      return `Also creates ${list} (${total} items total).`;
+    }
+    return `Also creates ${list}.`;
   });
 
   const availableCategories = $derived.by(() => {
@@ -126,6 +320,20 @@
     if (numberError || parsedNumber === null) {
       throw new Error(numberError ?? "Invalid entity number.");
     }
+    if (descendantsValidation.error) {
+      throw new Error(descendantsValidation.error);
+    }
+
+    const normalized = descendantsValidation.normalized;
+    const descendants: CreateEntityDescendants | undefined =
+      normalized && normalized.totalDescendants > 0
+        ? {
+            shelves: normalized.shelves || undefined,
+            racks: normalized.racksPerShelf || undefined,
+            drawers: normalized.drawersPerRack || undefined,
+            boxes: normalized.boxesPerDrawer || undefined,
+          }
+        : undefined;
 
     switch (kind) {
       case "freezer":
@@ -133,16 +341,32 @@
           kind: "freezer",
           number: parsedNumber,
           name: name.trim() || undefined,
+          descendants,
         };
       case "shelf":
         if (!parentId) throw new Error("Missing parent freezer ID.");
-        return { kind: "shelf", freezerId: parentId, number: parsedNumber };
+        return {
+          kind: "shelf",
+          freezerId: parentId,
+          number: parsedNumber,
+          descendants,
+        };
       case "rack":
         if (!parentId) throw new Error("Missing parent shelf ID.");
-        return { kind: "rack", shelfId: parentId, number: parsedNumber };
+        return {
+          kind: "rack",
+          shelfId: parentId,
+          number: parsedNumber,
+          descendants,
+        };
       case "drawer":
         if (!parentId) throw new Error("Missing parent rack ID.");
-        return { kind: "drawer", rackId: parentId, number: parsedNumber };
+        return {
+          kind: "drawer",
+          rackId: parentId,
+          number: parsedNumber,
+          descendants,
+        };
       case "box": {
         if (!parentId) throw new Error("Missing parent drawer ID.");
         return {
@@ -196,10 +420,17 @@
     }
   }
 
+  const hasActiveDescendantInput = $derived(
+    descendantFields.some(
+      (field) => field.enabled && (field.parsed === null || field.parsed > 0)
+    )
+  );
+
   const hasUnsavedChanges = $derived(
     !isSaved &&
       (numberInput.trim() !== String(initialNumber) ||
         name.trim().length > 0 ||
+        hasActiveDescendantInput ||
         owner.trim().length > 0 ||
         selectedCategories.length > 0 ||
         newCategoryInput.trim().length > 0 ||
@@ -372,6 +603,86 @@
         </div>
       {/if}
 
+      {#if descendantFields.length > 0}
+        <div
+          role="group"
+          aria-labelledby="add-entity-descendants-heading"
+          class="border-border bg-muted/30 flex flex-col gap-3 rounded-md border p-3.5"
+        >
+          <div class="flex flex-col gap-0.5">
+            <h3
+              id="add-entity-descendants-heading"
+              class="text-muted-foreground text-xs font-medium tracking-wide uppercase"
+            >
+              Auto-Create Contents
+            </h3>
+            <p class="text-muted-foreground text-xs">
+              Leave blank or 0 to add this {label.singular.toLowerCase()} empty.
+            </p>
+          </div>
+
+          <div
+            class={[
+              "grid gap-3",
+              descendantFields.length > 1
+                ? "grid-cols-1 sm:grid-cols-2"
+                : "grid-cols-1",
+            ]}
+          >
+            {#each descendantFields as field (field.key)}
+              {@const inputId = `add-entity-descendants-${field.key}`}
+              <div class="flex flex-col gap-1">
+                <label
+                  for={inputId}
+                  class={[
+                    "text-xs font-medium",
+                    field.enabled
+                      ? "text-foreground"
+                      : "text-muted-foreground/70",
+                  ]}
+                >
+                  {field.label}
+                </label>
+                <input
+                  id={inputId}
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="0"
+                  disabled={isSubmitting || !field.enabled}
+                  aria-invalid={Boolean(field.error)}
+                  aria-describedby={field.error
+                    ? `${inputId}-error`
+                    : undefined}
+                  value={field.enabled ? field.value : ""}
+                  oninput={(event) => {
+                    setDescendantInput(field.key, event.currentTarget.value);
+                  }}
+                  class={[
+                    "bg-background text-foreground placeholder:text-muted-foreground focus:ring-ring w-full rounded-md border px-3 py-1.5 text-sm focus:ring-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+                    field.error ? "border-destructive" : "border-input",
+                  ]}
+                />
+                {#if field.error}
+                  <p id={`${inputId}-error`} class="text-destructive text-xs">
+                    {field.error}
+                  </p>
+                {/if}
+              </div>
+            {/each}
+          </div>
+
+          {#if descendantsValidation.isLimitError && descendantsValidation.error}
+            <p class="text-destructive text-xs">
+              {descendantsValidation.error}
+            </p>
+          {:else if descendantsSummary}
+            <p class="text-muted-foreground text-xs">{descendantsSummary}</p>
+          {/if}
+        </div>
+      {/if}
+
       {#if kind === "box"}
         <div class="flex flex-col gap-1.5">
           <label
@@ -482,7 +793,9 @@
         </button>
         <button
           type="submit"
-          disabled={isSubmitting || !!numberError}
+          disabled={isSubmitting ||
+            !!numberError ||
+            !!descendantsValidation.error}
           class="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
         >
           {#if isSubmitting}

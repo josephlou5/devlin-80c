@@ -50,26 +50,51 @@ export interface FreezerDatabase {
 
 export type EntityKind = "freezer" | "shelf" | "rack" | "drawer" | "box";
 
+export const MAX_AUTO_CREATED_DESCENDANTS = 1_000;
+
+export interface CreateEntityDescendants {
+  shelves?: number;
+  racks?: number;
+  drawers?: number;
+  boxes?: number;
+}
+
+export interface NormalizedCreateDescendants {
+  shelves: number;
+  racksPerShelf: number;
+  drawersPerRack: number;
+  boxesPerDrawer: number;
+  totalShelves: number;
+  totalRacks: number;
+  totalDrawers: number;
+  totalBoxes: number;
+  totalDescendants: number;
+}
+
 export type CreateEntityRequest =
   | {
       kind: "freezer";
       number: number;
       name?: string;
+      descendants?: CreateEntityDescendants;
     }
   | {
       kind: "shelf";
       freezerId: string;
       number: number;
+      descendants?: CreateEntityDescendants;
     }
   | {
       kind: "rack";
       shelfId: string;
       number: number;
+      descendants?: CreateEntityDescendants;
     }
   | {
       kind: "drawer";
       rackId: string;
       number: number;
+      descendants?: CreateEntityDescendants;
     }
   | {
       kind: "box";
@@ -207,6 +232,80 @@ export function getEntityDeletionPlan(
     drawerIds,
     boxIds: targetBoxes.map((b) => b.id),
     nonEmptyBoxIds: targetBoxes.filter((b) => !isBoxEmpty(b)).map((b) => b.id),
+  };
+}
+
+function parseNonNegativeCount(raw: unknown, label: string): number {
+  if (raw === undefined || raw === null) return 0;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) {
+    throw new Error(`${label} must be a non-negative integer.`);
+  }
+  return raw;
+}
+
+/**
+ * Validates and normalizes optional auto-creation counts for descendants of a
+ * newly created entity, computing total row counts across all child levels.
+ */
+export function normalizeCreateDescendants(
+  kind: EntityKind,
+  raw?: CreateEntityDescendants
+): NormalizedCreateDescendants {
+  const shelves =
+    kind === "freezer" ? parseNonNegativeCount(raw?.shelves, "Shelves") : 0;
+  const racksPerShelf =
+    kind === "shelf" || (kind === "freezer" && shelves > 0)
+      ? parseNonNegativeCount(
+          raw?.racks,
+          kind === "shelf" ? "Racks" : "Racks per shelf"
+        )
+      : 0;
+  const drawersPerRack =
+    kind === "rack" ||
+    ((kind === "freezer" || kind === "shelf") && racksPerShelf > 0)
+      ? parseNonNegativeCount(
+          raw?.drawers,
+          kind === "rack" ? "Drawers" : "Drawers per rack"
+        )
+      : 0;
+  const boxesPerDrawer =
+    kind === "drawer" ||
+    ((kind === "freezer" || kind === "shelf" || kind === "rack") &&
+      drawersPerRack > 0)
+      ? parseNonNegativeCount(
+          raw?.boxes,
+          kind === "drawer" ? "Boxes" : "Boxes per drawer"
+        )
+      : 0;
+
+  const totalShelves = shelves;
+  const totalRacks =
+    kind === "shelf" ? racksPerShelf : totalShelves * racksPerShelf;
+  const totalDrawers =
+    kind === "rack" ? drawersPerRack : totalRacks * drawersPerRack;
+  const totalBoxes =
+    kind === "drawer" ? boxesPerDrawer : totalDrawers * boxesPerDrawer;
+  const totalDescendants =
+    totalShelves + totalRacks + totalDrawers + totalBoxes;
+
+  if (totalDescendants > MAX_AUTO_CREATED_DESCENDANTS) {
+    const limit = MAX_AUTO_CREATED_DESCENDANTS.toLocaleString();
+    throw new Error(
+      `Cannot auto-create ${totalDescendants.toLocaleString()} descendant ` +
+        `items at once (limit is ${limit}).`
+    );
+  }
+
+  return {
+    shelves,
+    racksPerShelf,
+    drawersPerRack,
+    boxesPerDrawer,
+    totalShelves,
+    totalRacks,
+    totalDrawers,
+    totalBoxes,
+    totalDescendants,
   };
 }
 
