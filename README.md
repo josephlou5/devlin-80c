@@ -59,3 +59,17 @@ Apps Script editor (instead of using `clasp`):
      every user accesses spreadsheets with their own Google Sheets permissions.
    - Set **Who has access** to **Anyone with a Google account** (`ANYONE`), or
      restrict it to your Google Workspace domain (`DOMAIN`).
+4. Share the spreadsheet with users as **Editor** (you do not need to redeploy
+   when sharing with more people):
+   - If the spreadsheet is owned by a Google Workspace account (such as a
+     university domain), other users on that Workspace domain may see
+     `"Sorry, unable to open the file at this time"` when visiting the standard
+     `https://script.google.com/macros/s/<deployment-id>/exec` URL. Share the
+     domain-scoped URL instead:
+     `https://script.google.com/a/macros/<domain>/s/<deployment-id>/exec` (where
+     `<domain>` is the part after `@` in their Workspace email).
+   - When a user is signed into multiple Google accounts in the same browser
+     profile, only the default account (`/u/0`, which can be checked by visiting
+     `gmail.com`) will be used with this app. If the spreadsheet was shared with
+     a different account, have them use a dedicated browser profile or an
+     Incognito window signed in only to that account.
