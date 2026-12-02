@@ -76,10 +76,11 @@ and uses the bound spreadsheet as its relational database (see
 - **Per-user theme preference**: A dark mode toggle (defaulting to light mode)
   persists per accessing Google account in Apps Script `UserProperties` and is
   stamped onto the HTML in `doGet()` to prevent an initial theme flash.
-- **Header menu and spreadsheet link**: A top-right menu houses manual data
-  refresh, the dark/light mode toggle, and a direct link to open the backing
-  Google Spreadsheet in a new tab. The header title automatically reflects the
-  backing spreadsheet's name.
+- **Header menu and links**: A top-right menu houses manual data refresh, the
+  dark/light mode toggle, a direct link to open the backing Google Spreadsheet
+  in a new tab, and a link to the GitHub repository for reporting issues or
+  feedback. The header title automatically reflects the backing spreadsheet's
+  name.
 - **Safe spreadsheet writes**: All mutations run as the accessing user
   (`USER_ACCESSING`) under `LockService.getDocumentLock()`, locating columns by
   header name while preserving Row 1 headers, Row 2 formulas, formula-generated

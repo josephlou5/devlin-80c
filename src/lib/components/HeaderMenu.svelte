@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Code,
     ExternalLink,
     FileSpreadsheet,
     Menu,
@@ -9,6 +10,8 @@
   } from "@lucide/svelte";
   import { cubicOut } from "svelte/easing";
   import { fly } from "svelte/transition";
+
+  const REPOSITORY_URL = "https://github.com/josephlou5/freezer-inventory";
 
   interface Props {
     isLoading: boolean;
@@ -84,7 +87,7 @@
       role="menu"
       aria-label="Menu"
       transition:fly={{ y: -4, duration: 150, easing: cubicOut }}
-      class="border-border bg-popover text-popover-foreground absolute top-full right-0 z-30 mt-1.5 min-w-52 rounded-lg border p-1 shadow-md"
+      class="border-border bg-popover text-popover-foreground absolute top-full right-0 z-30 mt-1.5 min-w-60 rounded-lg border p-1 shadow-md"
     >
       <button
         type="button"
@@ -112,10 +115,11 @@
         {/if}
       </button>
 
+      <div role="separator" class="bg-border my-1 h-px"></div>
+
+      <!-- External URLs cannot use SvelteKit `resolve()`. -->
+      <!-- eslint-disable svelte/no-navigation-without-resolve -->
       {#if spreadsheetUrl}
-        <div role="separator" class="bg-border my-1 h-px"></div>
-        <!-- External Google Sheets URL cannot use SvelteKit `resolve()`. -->
-        <!-- eslint-disable svelte/no-navigation-without-resolve -->
         <a
           role="menuitem"
           href={spreadsheetUrl}
@@ -124,12 +128,32 @@
           class="hover:bg-accent hover:text-accent-foreground flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors"
           onclick={close}
         >
-          <FileSpreadsheet />
+          <FileSpreadsheet class="shrink-0" />
           <span>Open spreadsheet</span>
-          <ExternalLink class="text-muted-foreground ml-auto text-xs" />
+          <ExternalLink
+            class="text-muted-foreground ml-auto shrink-0 text-xs"
+          />
         </a>
-        <!-- eslint-enable svelte/no-navigation-without-resolve -->
       {/if}
+
+      <a
+        role="menuitem"
+        href={REPOSITORY_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="hover:bg-accent hover:text-accent-foreground flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors"
+        onclick={close}
+      >
+        <Code class="shrink-0" />
+        <span class="flex flex-col">
+          <span>GitHub</span>
+          <span class="text-muted-foreground text-xs">
+            Report issues or feedback
+          </span>
+        </span>
+        <ExternalLink class="text-muted-foreground ml-auto shrink-0 text-xs" />
+      </a>
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
     </div>
   {/if}
 </div>
